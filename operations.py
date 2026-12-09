@@ -781,7 +781,7 @@ def evaluate_checks(
         },
         {
             "name": "Per-transaction date reconciliation",
-            "passed": (not ref or not contract["matched_date_fields"]) or not date_recon_msgs,
+            "passed": bool(ref and contract["matched_date_fields"]) and not date_recon_msgs,
             "status": "NOT_APPLICABLE" if not (ref and contract["matched_date_fields"]) else ("PASS" if not date_recon_msgs else "FAIL"),
             "evidence": f"Matched date columns: {[g for g, _, _ in contract['matched_date_fields']] or ['none']}",
             "failure_reason": date_recon_msgs[0] if date_recon_msgs else None,
@@ -846,10 +846,17 @@ def evaluate_checks(
         "Duplicate transaction handling": checks_list[12]["passed"],
         "Holdout verification": checks_list[13]["passed"] if hold is not None else False,
     }
+    check_counts = {
+        "passed": sum(1 for c in checks_list if c["status"] == "PASS"),
+        "applicable": sum(1 for c in checks_list if c["status"] != "NOT_APPLICABLE"),
+        "not_applicable": sum(1 for c in checks_list if c["status"] == "NOT_APPLICABLE"),
+        "total": len(checks_list),
+    }
     return {
         "contract": contract,
         "checks": legacy_map,
         "checks_detail": checks_list,
+        "check_counts": check_counts,
         "holdout_passed": hold_ok,
         "holdout_status": hold_status,
         "holdout_provenance": "separately_supplied_holdout" if hold is not None else None,
@@ -1203,6 +1210,7 @@ def investigate(
         "status": outcome,
         "contract": final_eval["contract"],
         "checks_detail": final_eval["checks_detail"],
+        "check_counts": final_eval["check_counts"],
         "profile": profile,
         "plan": chosen,
         "trace": trace,

@@ -11,7 +11,13 @@
 [![Vercel Live](https://img.shields.io/badge/Vercel-Live%20Demo-000000?logo=vercel)](https://pipeline-medic-five.vercel.app/)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-**Live Demo:** **https://pipeline-medic-five.vercel.app/** · **Category:** PromptWars · Autonomous Systems Track · **Zero mandatory upload, zero login, and zero API key required in Demo mode.**
+**Live Demo:** **https://pipeline-medic-five.vercel.app/** · **Category:** PromptWars · Autonomous Systems Track
+
+### Try the One-Click Demo Immediately
+
+1. Open **https://pipeline-medic-five.vercel.app/** (no login, upload, or API key required).
+2. Keep **Demo mode** and **Settlement drift** selected and click **Run sample repair**.
+3. Review the verification summary (`4 duplicate rows removed, 1 ID corrected`, `13/13 applicable checks passed · 1 not applicable`), click **Approve export**, then download the repaired CSV or click **Download regression test for this repository** (`regression.py`). To run the downloaded test, place `regression.py` in the repository root (it imports `operations.py`) and run `python regression.py`.
 
 ---
 
@@ -35,7 +41,7 @@
 3. **Inspect (`inspect_and_profile`)**: Profiles columns, missing cells, duplicate rows, whitespace identifiers, formatted currency strings (`"$1,250.00"`), mixed dates (`20/12/2026` vs `2026-12-21`), and initial 6 ledger checks.
 4. **Simulate & Adapt (`simulate_repair`)**: Applies only allowlisted copy repairs—`"Trim identifier"`, `"Normalize amounts"`, `"Standardize ISO dates"`, `"Remove exact duplicates"`—on an isolated copy and returns structured check feedback so the agent adapts cleanly.
 5. **Verify (`verify_holdout`)**: Runs all **14 primary & separate-holdout invariants** (IDs, Decimal amounts, currency consistency, amount-unit consistency, date validity, per-transaction date reconciliation, required fields, schema contract, duplicate conflicts, holdout parity). Sets the authoritative verdict (`VERIFIED`, `PARTIALLY VERIFIED`, `REJECTED`, or `NEEDS EVIDENCE`).
-6. **Deliver (`submit_report`)**: Blocks false `"VERIFIED"` wording if verification failed, unlocks in-place export approval for **Download repaired CSV**, and exports an executable standalone **`regression.py`** test across both triage and upload runs.
+6. **Deliver (`submit_report`)**: Blocks false `"VERIFIED"` wording if verification failed, unlocks in-place export approval for **Download repaired CSV**, and generates a repository **`regression.py`** test (which imports `operations.py`) across both triage and upload runs.
 
 ```mermaid
 flowchart LR

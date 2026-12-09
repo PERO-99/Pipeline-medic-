@@ -537,10 +537,12 @@ def deterministic_report(state: AgentState) -> dict[str, Any]:
     failing = _summarize_failures(state.latest_eval)
     first_reason = failing[0]["reason"] if failing and failing[0]["reason"] else None
     if status == "VERIFIED":
+        counts = state.latest_eval["check_counts"]
+        na_note = f" ({counts['not_applicable']} not applicable)" if counts["not_applicable"] else ""
         return {
-            "headline": f"Verified repair across {sum(state.candidate_checks.values())}/{len(state.candidate_checks)} checks and separate holdout.",
+            "headline": f"Verified repair across {counts['passed']}/{counts['applicable']} applicable checks{na_note} and separate holdout.",
             "summary": f"Applied {', '.join(state.candidate_plan) or 'no changes'} on a copy ({len(state.candidate_changes)} edits). Original rows remained untouched and per-transaction invariants reconciled.",
-            "next_actions": ["Approve export to download the repaired CSV", "Download regression.py for CI", "Inspect execution trace"],
+            "next_actions": ["Approve export to download the repaired CSV", "Download regression test for this repository", "Inspect execution trace"],
         }
     if status == "PARTIALLY VERIFIED":
         return {
@@ -637,6 +639,7 @@ def _assemble_response(
         "status": state.verified_status or "NEEDS EVIDENCE",
         "contract": state.latest_eval["contract"],
         "checks_detail": state.latest_eval["checks_detail"],
+        "check_counts": state.latest_eval["check_counts"],
         "plan": state.candidate_plan,
         "trace": trace,
         "before": state.initial_checks,

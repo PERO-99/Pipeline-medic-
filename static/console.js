@@ -97,6 +97,103 @@ function stopTimer() {
   }
 }
 
+function summarizeCheckCounts(data) {
+  if (Array.isArray(data.checks_detail) && data.checks_detail.length) {
+    const passed = data.checks_detail.filter(c => c.status === 'PASS').length;
+    const notApplicable = data.checks_detail.filter(c => c.status === 'NOT_APPLICABLE').length;
+    const applicable = data.checks_detail.length - notApplicable;
+    const pct = Math.round((passed / Math.max(1, applicable)) * 100);
+    const naSuffix = notApplicable ? ' · ' + notApplicable + ' not applicable' : '';
+    return {
+      passed,
+      applicable,
+      notApplicable,
+      pct,
+      kpiText: passed + ' / ' + applicable,
+      headerText: passed + '/' + applicable + ' applicable checks passed' + naSuffix,
+      calloutPrefix: passed + '/' + applicable + ' applicable checks passed' + naSuffix + '.'
+    };
+  }
+  const vals = Object.values(data.after || {});
+  const passed = vals.filter(Boolean).length;
+  const applicable = vals.length;
+  return {
+    passed,
+    applicable,
+    notApplicable: 0,
+    pct: Math.round((passed / Math.max(1, applicable)) * 100),
+    kpiText: passed + ' / ' + applicable,
+    headerText: passed + '/' + applicable + ' applicable checks passed',
+    calloutPrefix: passed + '/' + applicable + ' applicable checks passed.'
+  };
+}
+
+function summarizeOutcome(data) {
+  const changes = Array.isArray(data.changes) ? data.changes : [];
+  let dupes = 0;
+  let trimmed = 0;
+  let amounts = 0;
+  let dates = 0;
+  changes.forEach(c => {
+    const action = String(c.action || '');
+    if (!c.after || action.includes('Remove exact duplicates')) dupes += 1;
+    if (action.includes('Trim identifier')) trimmed += 1;
+    if (action.includes('Normalize amounts')) amounts += 1;
+    if (action.includes('Standardize ISO dates')) dates += 1;
+  });
+  if (!changes.length && data.duplicates && Array.isArray(data.plan) && data.plan.includes('Remove exact duplicates')) {
+    dupes = data.duplicates;
+  }
+  const parts = [];
+  if (dupes) parts.push(dupes + ' duplicate row' + (dupes === 1 ? '' : 's') + ' removed');
+  if (trimmed) parts.push(trimmed + ' ID' + (trimmed === 1 ? '' : 's') + ' corrected');
+  if (amounts) parts.push(amounts + ' amount' + (amounts === 1 ? '' : 's') + ' normalized');
+  if (dates) parts.push(dates + ' date' + (dates === 1 ? '' : 's') + ' standardized');
+  const headline = parts.length ? parts.join(', ') : (data.headline || 'Investigation complete');
+
+  const failing = Array.isArray(data.checks_detail)
+    ? data.checks_detail.find(c => (c.status === 'FAIL' || c.status === 'NEEDS_EVIDENCE') && c.failure_reason)
+    : null;
+  const reason = failing ? failing.failure_reason : ((Array.isArray(data.issues) && data.issues[0] && data.issues[0].evidence) || data.summary || '');
+
+  let detail;
+  if (data.status === 'VERIFIED') {
+    const holdText = data.holdout ? ' Separate holdout passed.' : '';
+    detail = (parts.length ? 'Repaired totals match the reference ledger.' : 'Source totals match the reference ledger.') + holdText;
+  } else if (data.status === 'PARTIALLY VERIFIED') {
+    detail = 'Primary ledger matched, but full certification is blocked: ' + (reason || 'separate holdout or schema review pending.');
+  } else if (data.status === 'REJECTED') {
+    detail = 'Export blocked: ' + (reason || 'per-transaction invariants failed.') + ' Original rows preserved.';
+  } else {
+    detail = 'Missing or ambiguous evidence: ' + (reason || 'attach a reference ledger or clarify currency/unit/date metadata.');
+  }
+  return {headline, detail};
+}
+
+function summarizeTrace(data) {
+  const trace = Array.isArray(data.trace) ? data.trace : [];
+  const simSteps = trace.filter(s => s.tool === 'simulate_repair' || s.tool === 'Replay candidate');
+  const hadFailedAttempt = trace.some(s => s.ok === false && s.tool !== 'Model fallback' && s.tool !== 'Planner recovery');
+  const hadModelFallback = trace.some(s => s.tool === 'Model fallback');
+  const hadRecovery = trace.some(s => s.tool === 'Planner recovery' || s.tool === 'Budget guard');
+  const steps = [];
+  if (trace.some(s => s.tool === 'inspect_and_profile' || s.tool === 'Inspect schema')) steps.push('Inspected batch');
+  if (simSteps.length > 1 && hadFailedAttempt) {
+    steps.push('Attempted repair');
+    steps.push('Failed check');
+    steps.push('Revised repair');
+  } else if (simSteps.length) {
+    steps.push('Simulated repair');
+    if (hadFailedAttempt && data.status === 'REJECTED') steps.push('Failed check');
+  }
+  if (hadModelFallback) steps.push('Model fallback');
+  if (hadRecovery) steps.push('Deterministic recovery');
+  if (data.holdout === true) steps.push('Holdout passed');
+  else if (data.holdout === false) steps.push('Holdout failed');
+  else if (trace.some(s => s.tool === 'verify_holdout')) steps.push('Verification: ' + data.status);
+  return {sourceText: sourceLabel(data), flowText: steps.join(' → ') || ('Verification: ' + data.status)};
+}
+
 function showEmpty() {
   stopTimer();
   const pane = $('#resultsPane');
@@ -104,15 +201,7 @@ function showEmpty() {
   const box = el(pane, 'div', '', 'empty');
   el(box, 'span', '∿', 'emptyico').setAttribute('aria-hidden', 'true');
   el(box, 'h2', 'Your verified triage report will appear here');
-  el(box, 'p', 'Pick a demo scenario or describe a pipeline failure in AI agent mode. Every run executes bounded tools and checks totals against an independent ledger.');
-  const quick = el(box, 'button', 'Run Settlement drift demo →', 'btnghost');
-  quick.type = 'button';
-  quick.onclick = () => {
-    document.querySelector('input[name="mode"][value="demo"]').checked = true;
-    document.querySelector('input[name="scenario"][value="mixed"]').checked = true;
-    syncMode();
-    $('#agentForm').requestSubmit();
-  };
+  el(box, 'p', 'Click Run sample repair to inspect, clean, and verify Settlement drift with zero setup, or switch to AI agent / attach your own files.');
 }
 
 function showRunning(mode, hasFiles) {
@@ -261,18 +350,18 @@ function renderResults(data) {
   el(badges, 'span', data.status, statusClass(data.status));
   el(badges, 'span', sourceLabel(data), 'badge');
   if (data.dataset_name) el(badges, 'span', data.dataset_name, 'badge');
-  const h2 = el(summary, 'h2', data.headline || 'Investigation complete');
+  const outcome = summarizeOutcome(data);
+  const h2 = el(summary, 'h2', outcome.headline);
   h2.id = 'resultHeading';
   h2.tabIndex = -1;
-  el(summary, 'p', data.summary || '');
+  el(summary, 'p', outcome.detail);
   if (data.next_actions && data.next_actions.length) {
     const ul = el(summary, 'ul', '', 'nextlist');
     data.next_actions.forEach(a => el(ul, 'li', a));
   }
 
+  const counts = summarizeCheckCounts(data);
   const kpis = el(stack, 'div', '', 'kpis');
-  const passed = Object.values(data.after).filter(Boolean).length;
-  const totalChecks = Object.keys(data.after).length;
   const k1 = el(kpis, 'div', '', 'kpi');
   el(k1, 'span', 'Source rows');
   animateNumber(el(k1, 'strong', '0'), data.records);
@@ -283,7 +372,7 @@ function renderResults(data) {
 
   const k3 = el(kpis, 'div', '', 'kpi');
   el(k3, 'span', 'Checks passed');
-  el(k3, 'strong', passed + ' / ' + totalChecks);
+  el(k3, 'strong', counts.kpiText);
 
   const k4 = el(kpis, 'div', '', 'kpi');
   el(k4, 'span', 'Separate holdout');
@@ -299,9 +388,9 @@ function renderResults(data) {
   const verCard = el(grid, 'div', '', 'card');
   const vHead = el(verCard, 'div', '', 'cardhead');
   el(vHead, 'h3', 'Verification checks');
-  el(vHead, 'span', passed + ' of ' + totalChecks + ' passed');
+  el(vHead, 'span', counts.headerText);
   const meterFill = el(el(verCard, 'div', '', 'meter'), 'div');
-  meterFill.style.width = Math.round((passed / Math.max(1, totalChecks)) * 100) + '%';
+  meterFill.style.width = counts.pct + '%';
   if (Array.isArray(data.checks_detail) && data.checks_detail.length) {
     data.checks_detail.forEach(item => {
       const row = el(verCard, 'div', '', 'chk');
@@ -334,7 +423,7 @@ function renderResults(data) {
     statusCallout.className = 'callout ok';
     statusCallout.textContent = approved
       ? 'Export approved for this session copy. Original source data stays unmodified.'
-      : 'All ' + totalChecks + ' checks passed on this copy and separate holdout. Approve export to download the repaired CSV.';
+      : counts.calloutPrefix + ' Separate holdout passed. Approve export to download the repaired CSV.';
   } else if (data.status === 'REJECTED') {
     statusCallout.className = 'callout bad';
     statusCallout.textContent = 'Export locked: blocking currency, date, unit, or ledger invariant failed. Original data was preserved.';
@@ -372,7 +461,7 @@ function renderResults(data) {
   };
 
   if (data.regression_test) {
-    const regBtn = el(bar, 'button', 'Download regression.py', 'btnghost');
+    const regBtn = el(bar, 'button', 'Download regression test for this repository', 'btnghost');
     regBtn.type = 'button';
     regBtn.onclick = () => {
       downloadFile('regression.py', data.regression_test, 'text/x-python');
@@ -389,6 +478,11 @@ function renderResults(data) {
       $('#uploadBox').scrollIntoView({behavior: 'smooth', block: 'center'});
     };
   }
+
+  const traceSummary = summarizeTrace(data);
+  const traceStrip = el(stack, 'div', '', 'tracesummary');
+  el(traceStrip, 'span', traceSummary.sourceText, 'badge');
+  el(traceStrip, 'span', traceSummary.flowText, 'traceflow');
 
   const traceBox = el(stack, 'details', '', 'tracebox');
   const traceSum = el(traceBox, 'summary');
@@ -445,7 +539,7 @@ function renderResults(data) {
     dlBtn.disabled = !approved || !activeRun || !activeRun.output || !activeRun.output.length;
     statusCallout.textContent = approved
       ? 'Export approved for this session copy. Original source data stays unmodified.'
-      : 'All ' + totalChecks + ' checks passed on this copy and separate holdout. Approve export to download the repaired CSV.';
+      : counts.calloutPrefix + ' Separate holdout passed. Approve export to download the repaired CSV.';
     recordAudit(approved ? 'Export approved' : 'Approval revoked', activeRun.scenario_id || 'Dataset');
     renderAuditContents(auditCount, auditBody);
     announce(approved ? 'Export approved. Download repaired CSV is enabled.' : 'Export approval revoked.');
@@ -458,6 +552,8 @@ function syncMode() {
   const mode = document.querySelector('input[name="mode"]:checked').value;
   $('#demoPane').hidden = mode !== 'demo';
   $('#livePane').hidden = mode !== 'live';
+  const btn = $('#runBtn');
+  if (btn && !btn.disabled) btn.textContent = mode === 'demo' ? 'Run sample repair' : 'Run AI agent';
   $('#modeNote').textContent = mode === 'demo'
     ? 'Demo fixtures run through the exact same verification tools with zero API calls.'
     : 'AI mode uses Gemini function calling (max 6 turns) and falls back deterministically on outage.';
@@ -533,7 +629,8 @@ async function handleSubmit(ev) {
     showError(err.message || 'Triage unavailable.', mode === 'live');
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Run autonomous agent →';
+    const finalMode = document.querySelector('input[name="mode"]:checked').value;
+    btn.textContent = finalMode === 'demo' ? 'Run sample repair' : 'Run AI agent';
   }
 }
 
@@ -653,5 +750,8 @@ if (typeof document !== 'undefined') {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {escapeCsvCell, rowsToCsv, exportCsvFilename, sourceLabel, statusClass, SCENARIOS, CSV_EXAMPLE};
+  module.exports = {
+    escapeCsvCell, rowsToCsv, exportCsvFilename, sourceLabel, statusClass,
+    summarizeCheckCounts, summarizeOutcome, summarizeTrace, SCENARIOS, CSV_EXAMPLE
+  };
 }

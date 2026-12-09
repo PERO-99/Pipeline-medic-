@@ -40,6 +40,64 @@ test('HTML and CSS uphold keyboard focus and semantic landmarks', () => {
   assert.match(html, /<meta name="description"/);
   assert.match(html, /id="liveStatus"[^>]*aria-live="polite"/);
   assert.match(html, /id="themeBtn"[^>]*aria-pressed="false"/);
+  assert.match(html, /<h1[^>]*id="triageHeading"[^>]*>Fix a broken sales import<\/h1>/);
+  assert.match(html, /<button[^>]*id="runBtn"[^>]*>Run sample repair<\/button>/);
+  assert.doesNotMatch(html, /Run Settlement drift demo/);
   assert.match(css, /\.segment:has\(input:focus-visible\)/);
   assert.match(css, /prefers-reduced-motion:reduce/);
+});
+
+test('summarizeCheckCounts, summarizeOutcome, and summarizeTrace reflect N/A checks and execution evidence', () => {
+  const checksDetail = Array.from({ length: 13 }, (_, idx) => ({
+    name: `Check ${idx + 1}`,
+    status: 'PASS',
+    passed: true
+  })).concat([{ name: 'Per-transaction date reconciliation', status: 'NOT_APPLICABLE', passed: false }]);
+
+  const counts = ui.summarizeCheckCounts({ checks_detail: checksDetail });
+  assert.equal(counts.passed, 13);
+  assert.equal(counts.applicable, 13);
+  assert.equal(counts.notApplicable, 1);
+  assert.equal(counts.kpiText, '13 / 13');
+  assert.equal(counts.headerText, '13/13 applicable checks passed · 1 not applicable');
+
+  const verified = ui.summarizeOutcome({
+    status: 'VERIFIED',
+    holdout: true,
+    changes: [
+      { action: 'Remove exact duplicates', after: '' },
+      { action: 'Remove exact duplicates', after: '' },
+      { action: 'Remove exact duplicates', after: '' },
+      { action: 'Remove exact duplicates', after: '' },
+      { action: 'Trim identifier whitespace', after: 'TX-001' }
+    ]
+  });
+  assert.equal(verified.headline, '4 duplicate rows removed, 1 ID corrected');
+  assert.equal(verified.detail, 'Repaired totals match the reference ledger. Separate holdout passed.');
+
+  const rejected = ui.summarizeOutcome({
+    status: 'REJECTED',
+    checks_detail: [{ status: 'FAIL', failure_reason: 'TX-002 differs by 150.00' }]
+  });
+  assert.match(rejected.detail, /Export blocked: TX-002 differs by 150\.00/);
+
+  const needsEvidence = ui.summarizeOutcome({
+    status: 'NEEDS EVIDENCE',
+    checks_detail: [{ status: 'NEEDS_EVIDENCE', failure_reason: 'Currency is missing' }]
+  });
+  assert.match(needsEvidence.detail, /Missing or ambiguous evidence: Currency is missing/);
+
+  const traceSummary = ui.summarizeTrace({
+    source: 'gemini',
+    status: 'VERIFIED',
+    holdout: true,
+    trace: [
+      { tool: 'inspect_and_profile', ok: true },
+      { tool: 'simulate_repair', ok: false },
+      { tool: 'simulate_repair', ok: true },
+      { tool: 'verify_holdout', ok: true }
+    ]
+  });
+  assert.equal(traceSummary.sourceText, 'Planned by Gemini agent');
+  assert.equal(traceSummary.flowText, 'Inspected batch → Attempted repair → Failed check → Revised repair → Holdout passed');
 });
