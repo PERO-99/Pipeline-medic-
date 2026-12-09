@@ -4,14 +4,14 @@
 
 [![Verify LedgerGuard](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml/badge.svg)](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-28%20Py%20%2B%204%20JS-brightgreen)
-![Coverage](https://img.shields.io/badge/branch%20coverage-88%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-29%20Py%20%2B%204%20JS-brightgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-87%25-brightgreen)
 ![Smoke](https://img.shields.io/badge/smoke%20checks-16%2F16-brightgreen)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%20Tool%20Calling-4285F4)
-![Vercel](https://img.shields.io/badge/Vercel-Ready-000000?logo=vercel)
+[![Vercel Live](https://img.shields.io/badge/Vercel-Live%20Demo-000000?logo=vercel)](https://pipeline-medic-five.vercel.app/)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-**Category:** PromptWars · Autonomous Systems Track · **Zero mandatory upload, zero login, and zero API key required in Demo mode.**
+**Live Demo:** **https://pipeline-medic-five.vercel.app/** · **Category:** PromptWars · Autonomous Systems Track · **Zero mandatory upload, zero login, and zero API key required in Demo mode.**
 
 ---
 
@@ -24,7 +24,7 @@
 | **AI vs. Code Boundary** | Gemini selects allowlisted tools (`inspect_and_profile`, `simulate_repair`, `verify_holdout`, `submit_report`), adapts on errors, and summarizes evidence. Deterministic Python code (`agent.py`, `operations.py`) executes edits on copies, runs decimal ledger math, and assigns the release verdict. |
 | **Reliability** | Bounded 6-turn loop, 12s per-call timeout, 40s request budget, automatic fallback model (`gemini-flash-lite-latest`), safety filters (`BLOCK_MEDIUM_AND_ABOVE`), deterministic recovery planner, and TTL caching for verified AI runs. |
 | **Security** | Server-side `GEMINI_API_KEY`, `<untrusted_request>` delimiter isolation, unsupported-claim guard in `submit_report`, strict CSP & `DENY`/`nosniff`/`COOP` headers across success and `401`/`405`/`422`/`429` error responses, `Sec-Fetch-Site` + `Origin` checks, proxy-gated rate limiting (`Retry-After`, `X-RateLimit-Remaining`), and CSV formula escaping. |
-| **Evidence** | **28/28** Python unit/HTTP/agent tests (**88%** branch coverage) · **4/4** Node frontend tests · **16/16** HTTP security smoke checks · **400/400** reconciliation fixtures (`0` false accepts/rejects) · `ruff` & `pip-audit` clean. |
+| **Evidence** | **29/29** Python unit/HTTP/agent tests (**87%** branch coverage) · **4/4** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **400/400** reconciliation fixtures (`0` false accepts/rejects) · `ruff` & `pip-audit` clean. |
 
 ---
 
@@ -92,12 +92,12 @@ Default models: `GEMINI_MODEL=gemini-3.5-flash-lite` and `GEMINI_FALLBACK_MODEL=
 Configured via [`vercel.json`](vercel.json) and [`api/index.py`](api/index.py):
 
 1. Push to GitHub (`PERO-99/Pipeline-medic-`).
-2. Import the repository in **Vercel** (Framework Preset: **Other**).
-3. Add `GEMINI_API_KEY` (and optionally `GEMINI_MODEL=gemini-3.5-flash-lite`) under **Settings -> Environment Variables**.
-4. Deploy and run the live smoke suite against your deployment URL:
+2. Import the repository in **Vercel** (`Python` or `Other` preset).
+3. Add `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite`, and `GEMINI_FALLBACK_MODEL=gemini-flash-lite-latest` under **Settings -> Environment Variables** (`Production and Preview`).
+4. Deploy and verify the live smoke suite against [`https://pipeline-medic-five.vercel.app`](https://pipeline-medic-five.vercel.app/):
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/smoke.py https://your-deployment.vercel.app
+.\.venv\Scripts\python.exe scripts/smoke.py https://pipeline-medic-five.vercel.app
 ```
 
 ---
@@ -113,20 +113,20 @@ Reproduce all automated checks locally:
 node --test tests/frontend.test.mjs
 .\.venv\Scripts\python.exe -m pip_audit -r requirements.txt
 .\.venv\Scripts\python.exe benchmark.py
-.\.venv\Scripts\python.exe scripts/smoke.py http://127.0.0.1:8000
+.\.venv\Scripts\python.exe scripts/smoke.py https://pipeline-medic-five.vercel.app
 ```
 
 ### Latest Measured Results ([`benchmark-results.json`](benchmark-results.json))
 
 | Suite / Mode | Measured Result |
 |---|---|
-| **Python Unit, HTTP & Agent Tests** | **28 / 28 passing** in `1.023s` (**88%** branch coverage; `provider.py` `100%`, `agent.py` `91%`) |
+| **Python Unit, HTTP & Agent Tests** | **29 / 29 passing** (`87%` branch coverage; `provider.py` `100%`, `agent.py` `91%`) |
 | **Frontend JS Unit & a11y Tests** | **4 / 4 passing** via `node --test tests/frontend.test.mjs` |
 | **Static & Supply-Chain Checks** | `ruff check .` clean · `node --check static/console.js` clean · `pip-audit` `0` vulnerabilities |
-| **Deployment Smoke Suite** | **16 / 16 passing** (`/healthz`, `/favicon.svg`, strict CSP, `XFO`, `nosniff`, `COOP`, `422`/`403`/`415`/`400`/`413`/`405`) |
+| **Live Deployment Smoke (`https://pipeline-medic-five.vercel.app`)** | **16 / 16 passing** (`/healthz`, `/favicon.svg`, strict CSP, `XFO`, `nosniff`, `COOP`, `422`/`403`/`415`/`400`/`413`/`405`) + Live Gemini `200 VERIFIED` in `3,721.08 ms` (`2,675` tokens) |
 | **Reconciliation Fixtures (400 cases)** | **100 / 100** verified repairs · **0** false accepts · **0** false rejects · `0.31 ms` mean |
 | **Triage: `baseline_deterministic`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `4` mean tool calls · `1.205 ms` |
-| **Triage: `ai_assisted_scripted`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `896` synthetic stub tokens (`2,524–5,252` tokens measured in live Gemini runs) |
+| **Triage: `ai_assisted_scripted`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `896` synthetic stub tokens (`2,675–4,438` tokens in live Gemini runs) |
 | **Triage: `failure_fallback`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · Recovery rate `1.0` · `1.002 ms` |
 
 ---
@@ -148,7 +148,7 @@ node --test tests/frontend.test.mjs
 │   ├── console.css           # Indigo/Cyan dark & Sapphire light themes, focus-visible & reduced-motion
 │   └── console.js            # In-place approval state, SVG chart, CSV/regression export & audit log
 ├── scripts/smoke.py          # 16-check HTTP & security smoke verifier
-├── tests/                    # 28 Python tests, 4 Node.js tests & Playwright browser smoke script
+├── tests/                    # 29 Python tests, 4 Node.js tests & Playwright browser smoke script
 ├── docs/                     # Architecture, OpenAPI 3.1 schema, security, testing & originality docs
 ├── LICENSE                   # MIT License
 └── THIRD_PARTY_NOTICES.md    # Dependency notices & architectural study acknowledgement

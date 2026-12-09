@@ -14,7 +14,7 @@ node --test tests/frontend.test.mjs
 ### Test Coverage Map
 
 - `tests/test_agent.py` (12 tests): Natural-language parsing & inline CSV extraction, HTTP `422` off-domain rejection, unknown tool rejection, invalid args, out-of-order recovery, unsupported verification claim rejection, live multi-turn replanning, turn/timeout limits, primary-to-fallback model switching, deterministic fallback, prompt-injection isolation, `GeminiToolClient` safety settings/model validation, TTL cache eviction/expiry, and subprocess execution of exported `regression.py` (`VERIFIED` and `PARTIALLY VERIFIED`).
-- `tests/test_http.py` (8 tests): Static assets (`/favicon.svg`) & `404` on legacy paths, `/api/scenarios`, `/api/triage` (demo, `422`, `405` with CSP, `401` with security headers, `503` before `429`, spoofed `X-Forwarded-For` immunity locally, `Retry-After` & `X-RateLimit-Remaining`), `/api/investigate` live multi-turn agent & honest `fallback` preservation, gzip compression, and HTML/CSS accessibility checks.
+- `tests/test_http.py` (9 tests): Static assets (`/favicon.svg`) & `404` on legacy paths, Vercel rewrite routing (`/api/index?__path=...`), `/api/scenarios`, `/api/triage` (demo, `422`, `405` with CSP, `401` with security headers, `503` before `429`, spoofed `X-Forwarded-For` immunity locally, `Retry-After` & `X-RateLimit-Remaining`), `/api/investigate` live multi-turn agent & honest `fallback` preservation, gzip compression, and HTML/CSS accessibility checks.
 - `tests/test_operations.py` (8 tests): CSV/XLSX parity, malformed CSV/size bounds, demo outcomes, planner recovery, currency/date normalization repairs, conflicting references, mixed date/currency detection, and `PARTIALLY VERIFIED` regression assertions.
 - `tests/frontend.test.mjs` (4 tests): Node unit tests for CSV formula-injection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`), filename sanitization, honest `sourceLabel`, and HTML/CSS focus-visible & reduced-motion contracts.
 - `tests/browser_smoke.py`: Playwright Chromium smoke checks at `390px` and `1280px` viewports (runs in CI via `.github/workflows/check.yml`).
@@ -23,7 +23,7 @@ node --test tests/frontend.test.mjs
 
 ```powershell
 .\.venv\Scripts\python.exe benchmark.py
-.\.venv\Scripts\python.exe scripts/smoke.py http://127.0.0.1:8000
+.\.venv\Scripts\python.exe scripts/smoke.py https://pipeline-medic-five.vercel.app
 ```
 
 `benchmark.py` evaluates deterministic baseline, scripted AI-assisted tool orchestration, failure/fallback recovery, and off-domain `422` rejection across the 4 triage scenarios plus 400 reconciliation fixtures. `scripts/smoke.py` verifies 16 live HTTP, header, and abuse-guard checks.

@@ -5,6 +5,11 @@ info:
   summary: Bounded autonomous data-pipeline triage and financial ledger verification powered by Google Gemini.
   license:
     name: MIT
+servers:
+  - url: https://pipeline-medic-five.vercel.app
+    description: Production (Vercel)
+  - url: http://127.0.0.1:8000
+    description: Local server
 paths:
   /healthz:
     get:
