@@ -190,6 +190,38 @@ def run_adversarial_suite() -> dict[str, Any]:
         ("conflicting_field_mappings", "NEEDS EVIDENCE", investigate(
             [{"Order Number": "A1", "Amount (Paise)": "100"}],
         )),
+        ("transaction_currency_mismatch", "REJECTED", investigate(
+            [{"transaction_id": "A1", "amount": "100", "transaction_currency": "USD"}],
+            [{"transaction_id": "A1", "amount": "100", "transaction_currency": "INR"}],
+        )),
+        ("ccy_code_mismatch", "REJECTED", investigate(
+            [{"transaction_id": "A1", "amount": "100", "ccy_code": "EUR"}],
+            [{"transaction_id": "A1", "amount": "100", "ccy_code": "GBP"}],
+        )),
+        ("non_iso_currency_type", "NEEDS EVIDENCE", investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency_type": "FIAT"}],
+            [{"transaction_id": "A1", "amount": "100", "currency_type": "FIAT"}],
+        )),
+        ("absent_currency_both_sides", "NEEDS EVIDENCE", investigate(
+            [{"transaction_id": "A1", "amount": "100"}],
+            [{"transaction_id": "A1", "amount": "100"}],
+        )),
+        ("created_at_mismatch", "REJECTED", investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00Z"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-04T10:00:00Z"}],
+        )),
+        ("created_vs_settled_at", "NEEDS EVIDENCE", investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00Z"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "settled_at": "2026-02-03T10:00:00Z"}],
+        )),
+        ("naive_vs_tz_timestamp", "NEEDS EVIDENCE", investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00Z"}],
+        )),
+        ("amount_unit_paise_vs_major", "NEEDS EVIDENCE", investigate(
+            [{"transaction_id": "A1", "amount": "10000", "currency": "INR", "amount_unit": "paise"}],
+            [{"transaction_id": "A1", "amount": "10000", "currency": "INR"}],
+        )),
     ]
     false_accepts = sum(exp != "VERIFIED" and res["status"] == "VERIFIED" for _, exp, res in cases)
     false_rejects = sum(exp == "VERIFIED" and res["status"] != "VERIFIED" for _, exp, res in cases)
@@ -211,10 +243,10 @@ def benchmark() -> dict[str, Any]:
     started = perf_counter()
     for seed in range(1, 101):
         for label in ("repair", "bad_amount", "bad_holdout", "missing_reference"):
-            ref = [{"id": str(i), "amount": str(seed * i)} for i in range(1, 11)]
+            ref = [{"id": str(i), "amount": str(seed * i), "currency": "INR"} for i in range(1, 11)]
             source = [dict(r) for r in ref] + [dict(ref[2])]
             source[0]["id"] += " "
-            holdref = [{"id": "H" + r["id"], "amount": r["amount"]} for r in ref]
+            holdref = [{"id": "H" + r["id"], "amount": r["amount"], "currency": r["currency"]} for r in ref]
             hold = [dict(r) for r in holdref] + [dict(holdref[2])]
             if label == "bad_amount":
                 source[0]["amount"] = "0"

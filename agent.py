@@ -254,7 +254,7 @@ def build_scenario_datasets(scenario_id: str) -> tuple[list[dict[str, str]], lis
         def make(seed: int) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
             rng = random.Random(seed)
             clean = [
-                {"order_id": f"TX-{seed+i}", "amount": str(rng.randrange(1200, 9600)), "channel": rng.choice(["Web", "Retail"])}
+                {"order_id": f"TX-{seed+i}", "amount": str(rng.randrange(1200, 9600)), "currency": "INR", "channel": rng.choice(["Web", "Retail"])}
                 for i in range(36)
             ]
             source = [r.copy() for r in clean]

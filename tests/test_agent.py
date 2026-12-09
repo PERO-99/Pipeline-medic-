@@ -203,8 +203,8 @@ class AutonomousAgentTests(unittest.TestCase):
     def test_exported_regression_tests_execute_for_all_verdicts(self):
         verified = run_triage("Fix duplicate orders and trailing whitespace", scenario_id="mixed", mode="demo")
         partial_datasets = (
-            [{"order_id": "A1 ", "amount": "100"}, {"order_id": "A1", "amount": "100"}],
-            [{"order_id": "A1", "amount": "100"}],
+            [{"order_id": "A1 ", "amount": "100", "currency": "USD"}, {"order_id": "A1", "amount": "100", "currency": "USD"}],
+            [{"order_id": "A1", "amount": "100", "currency": "USD"}],
             None,
             None,
         )

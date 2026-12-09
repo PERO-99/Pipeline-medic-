@@ -46,8 +46,8 @@ class Operations(unittest.TestCase):
         self.assertEqual(demo("mismatch")["status"], "REJECTED")
 
     def test_partial_recovery_and_isolation(self):
-        ref = ingest(data("id,amount\na,1"))
-        source = [dict(id="a ", amount="1"), dict(id="a", amount="1")]
+        ref = ingest(data("id,amount,currency\na,1,USD"))
+        source = [dict(id="a ", amount="1", currency="USD"), dict(id="a", amount="1", currency="USD")]
         original = deepcopy(source)
 
         def unavailable(_):
@@ -161,21 +161,21 @@ class Operations(unittest.TestCase):
         self.assertEqual(ambig["status"], "NEEDS EVIDENCE")
 
         resolved = investigate(
-            [{"transaction_id": "A1", "amount": "100", "transaction_date": "02/03/2026"}],
-            [{"transaction_id": "A1", "amount": "100", "transaction_date": "2026-03-02"}],
-            [{"transaction_id": "H1", "amount": "50", "transaction_date": "04/03/2026"}],
-            [{"transaction_id": "H1", "amount": "50", "transaction_date": "2026-03-04"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "transaction_date": "02/03/2026"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "transaction_date": "2026-03-02"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "transaction_date": "04/03/2026"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "transaction_date": "2026-03-04"}],
             locale="dayfirst",
         )
         self.assertEqual(resolved["status"], "VERIFIED")
 
         sem = investigate(
-            [{"transaction_id": "A1", "amount": "100", "order_date": "2026-02-01"}],
-            [{"transaction_id": "A1", "amount": "100", "settlement_date": "2026-02-05"}],
-            [{"transaction_id": "H1", "amount": "50", "order_date": "2026-02-01"}],
-            [{"transaction_id": "H1", "amount": "50", "settlement_date": "2026-02-05"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "order_date": "2026-02-01"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "settlement_date": "2026-02-05"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "USD", "order_date": "2026-02-01"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "USD", "settlement_date": "2026-02-05"}],
         )
-        self.assertEqual(sem["status"], "PARTIALLY VERIFIED")
+        self.assertEqual(sem["status"], "NEEDS EVIDENCE")
         self.assertEqual(sem["contract"]["matched_date_fields"], [])
 
     def test_contract_suggestions_conflicting_duplicates_and_holdout_traps(self):
@@ -208,6 +208,86 @@ class Operations(unittest.TestCase):
         )
         self.assertEqual(hold_date["status"], "REJECTED")
 
-        eval_struct = evaluate_checks([{"transaction_id": "A1", "amount": "100"}], [{"transaction_id": "A1", "amount": "100"}])
+        eval_struct = evaluate_checks([{"transaction_id": "A1", "amount": "100", "currency": "USD"}], [{"transaction_id": "A1", "amount": "100", "currency": "USD"}])
         self.assertEqual(len(eval_struct["checks_detail"]), 14)
         self.assertEqual(determine_verdict(eval_struct, has_reference=True), "PARTIALLY VERIFIED")
+
+    def test_currency_temporal_and_unit_alias_hardening(self):
+        for col in ("transaction_currency", "ccy_code", "currency_iso", "payment_currency"):
+            res = investigate(
+                [{"transaction_id": "A1", "amount": "100", col: "USD"}],
+                [{"transaction_id": "A1", "amount": "100", col: "INR"}],
+                [{"transaction_id": "H1", "amount": "50", col: "USD"}],
+                [{"transaction_id": "H1", "amount": "50", col: "USD"}],
+            )
+            self.assertEqual(res["status"], "REJECTED")
+
+        non_iso = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency_type": "FIAT"}],
+            [{"transaction_id": "A1", "amount": "100", "currency_type": "FIAT"}],
+        )
+        self.assertEqual(non_iso["status"], "NEEDS EVIDENCE")
+
+        conflict_cols = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "payment_currency": "INR"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "payment_currency": "USD"}],
+        )
+        self.assertNotEqual(conflict_cols["status"], "VERIFIED")
+
+        absent_ccy = investigate(
+            [{"transaction_id": "A1", "amount": "100"}],
+            [{"transaction_id": "A1", "amount": "100"}],
+            [{"transaction_id": "H1", "amount": "50"}],
+            [{"transaction_id": "H1", "amount": "50"}],
+        )
+        self.assertEqual(absent_ccy["status"], "NEEDS EVIDENCE")
+
+        declared_ok = evaluate_checks(
+            [{"transaction_id": "A1", "amount": "100"}],
+            [{"transaction_id": "A1", "amount": "100"}],
+            [{"transaction_id": "H1", "amount": "50"}],
+            [{"transaction_id": "H1", "amount": "50"}],
+            declared_currency="USD",
+        )
+        self.assertEqual(determine_verdict(declared_ok, has_reference=True), "VERIFIED")
+
+        for tcol in ("created_at", "settled_at", "paid_at", "processed_at", "event_time"):
+            t_bad = investigate(
+                [{"transaction_id": "A1", "amount": "100", "currency": "USD", tcol: "2026-02-03T10:00:00Z"}],
+                [{"transaction_id": "A1", "amount": "100", "currency": "USD", tcol: "2026-02-04T10:00:00Z"}],
+            )
+            self.assertEqual(t_bad["status"], "REJECTED")
+
+        tz_mixed = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "created_at": "2026-02-03T10:00:00Z"}],
+        )
+        self.assertEqual(tz_mixed["status"], "NEEDS EVIDENCE")
+
+        unmapped_at = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD", "approved_at": "2026-02-03T10:00:00Z"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "USD"}],
+        )
+        self.assertEqual(unmapped_at["status"], "NEEDS EVIDENCE")
+
+        paise_unit = investigate(
+            [{"transaction_id": "A1", "amount": "10000", "currency": "INR", "amount_unit": "paise"}],
+            [{"transaction_id": "A1", "amount": "10000", "currency": "INR"}],
+        )
+        self.assertEqual(paise_unit["status"], "NEEDS EVIDENCE")
+
+        rupees_ok = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "amount_unit": "rupees"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "amount_unit": "rupees"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "amount_unit": "rupees"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "amount_unit": "rupees"}],
+        )
+        self.assertEqual(rupees_ok["status"], "VERIFIED")
+
+        kg_unit = investigate(
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "unit": "kg"}],
+            [{"transaction_id": "A1", "amount": "100", "currency": "INR", "unit": "kg"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "unit": "kg"}],
+            [{"transaction_id": "H1", "amount": "50", "currency": "INR", "unit": "kg"}],
+        )
+        self.assertEqual(kg_unit["status"], "VERIFIED")

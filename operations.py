@@ -22,18 +22,66 @@ MINOR_AMOUNT_UNITS: dict[str, tuple[str, int]] = {
     "cents": ("cents", 100),
 }
 SUGGESTED_AMOUNT_COLUMNS = ("order amount", "gross amount", "net amount", "payment amount", "total amount")
-CURRENCY_COLUMNS = ("currency", "currency_code", "curr", "ccy")
-SUGGESTED_CURRENCY_COLUMNS = ("currency name", "iso currency")
+CURRENCY_COLUMNS = (
+    "currency",
+    "currency_code",
+    "curr",
+    "ccy",
+    "transaction_currency",
+    "transaction_ccy",
+    "ccy_code",
+    "currency_iso",
+    "currency_iso_code",
+    "iso_currency",
+    "iso_currency_code",
+    "settlement_currency",
+    "payment_currency",
+)
+SUGGESTED_CURRENCY_COLUMNS = ("currency_name", "currency_type")
+UNIT_COLUMNS = ("amount_unit", "amount_units", "minor_unit", "currency_unit", "amount_scale")
+NON_MONETARY_UNITS = {
+    "kg", "kgs", "g", "gram", "grams", "l", "litre", "litres", "liter", "liters",
+    "ml", "piece", "pieces", "pcs", "pc", "unit", "units", "box", "boxes", "item", "items", "qty",
+}
+MONETARY_UNIT_ALIASES = {
+    "paise": "paise",
+    "paisa": "paise",
+    "cent": "cents",
+    "cents": "cents",
+    "rupee": "major",
+    "rupees": "major",
+    "inr": "major",
+    "dollar": "major",
+    "dollars": "major",
+    "usd": "major",
+    "eur": "major",
+    "gbp": "major",
+    "major": "major",
+}
 DATE_GROUPS: dict[str, str] = {
     "transaction_date": "transaction_date",
-    "transaction date": "transaction_date",
     "txn_date": "transaction_date",
+    "transaction_timestamp": "transaction_date",
+    "transaction_time": "transaction_date",
+    "event_time": "transaction_date",
     "order_date": "order_date",
-    "order date": "order_date",
+    "created_at": "created_at",
+    "created_timestamp": "created_at",
+    "updated_at": "updated_at",
     "settlement_date": "settlement_date",
-    "settlement date": "settlement_date",
+    "settled_at": "settlement_date",
+    "paid_at": "paid_at",
+    "payment_date": "paid_at",
+    "processed_at": "processed_at",
+    "booked_at": "booked_at",
+    "timestamp": "timestamp",
     "date": "date",
 }
+
+
+def _norm_header(name: str) -> str:
+    cleaned = re.sub(r"[().]", " ", name.lower())
+    return re.sub(r"[\s_\-]+", "_", cleaned).strip("_")
 ISO_CURRENCIES = {"USD", "INR", "EUR", "GBP", "CAD", "AUD", "SGD", "JPY", "CHF"}
 SYMBOL_CURRENCIES = {"₹": "INR", "€": "EUR", "£": "GBP", "¥": "JPY"}
 AMBIGUOUS_SYMBOLS = {"$"}
@@ -207,14 +255,31 @@ def amount_unit_for_column(col_name: str | None) -> str:
 def _date_columns(rows: list[dict[str, str]]) -> list[str]:
     if not rows:
         return []
-    return [key for key in rows[0] if "date" in key.lower() or "timestamp" in key.lower()]
+    return [
+        key for key in rows[0]
+        if _norm_header(key) in DATE_GROUPS or "date" in key.lower() or "timestamp" in key.lower()
+    ]
+
+
+def _unmapped_temporal_candidates(rows: list[dict[str, str]], recognized: list[str]) -> list[str]:
+    if not rows:
+        return []
+    rec_set = set(recognized)
+    candidates: list[str] = []
+    for key in rows[0]:
+        if key in rec_set:
+            continue
+        norm = _norm_header(key)
+        if norm.endswith("_at") or norm.endswith("_time"):
+            candidates.append(key)
+    return candidates
 
 
 def _semantic_date_group(col_name: str) -> str:
-    low = col_name.lower().strip()
-    if low in DATE_GROUPS:
-        return DATE_GROUPS[low]
-    return low
+    norm = _norm_header(col_name)
+    if norm in DATE_GROUPS:
+        return DATE_GROUPS[norm]
+    return norm
 
 
 def parse_date_or_timestamp(value: str, locale: str | None = None) -> tuple[str | None, str | None]:
@@ -299,14 +364,73 @@ def normalize_date_value(value: str, dayfirst: bool | None) -> str | None:
     return None
 
 
-def build_contract(rows: list[dict[str, str]], ref: list[dict[str, str]] | None = None) -> dict[str, Any]:
+def _resolve_currency_columns(rows: list[dict[str, str]]) -> tuple[str | None, list[str], str | None]:
+    if not rows:
+        return None, [], None
+    recognized: list[str] = []
+    suggested: str | None = None
+    for key in rows[0]:
+        norm = _norm_header(key)
+        if norm in CURRENCY_COLUMNS:
+            recognized.append(key)
+        elif norm in SUGGESTED_CURRENCY_COLUMNS:
+            vals = [r[key].strip().upper() for r in rows if r[key].strip()]
+            if vals and all(v in ISO_CURRENCIES for v in vals):
+                recognized.append(key)
+            elif suggested is None:
+                suggested = key
+    primary = recognized[0] if recognized else None
+    conflicts = recognized if len(recognized) > 1 else []
+    return primary, conflicts, suggested
+
+
+def _resolve_unit_contract(rows: list[dict[str, str]], amt_col: str | None, declared_unit: str | None = None) -> tuple[str, str | None, str | None]:
+    if declared_unit:
+        norm_decl = MONETARY_UNIT_ALIASES.get(declared_unit.strip().lower())
+        if norm_decl:
+            return norm_decl, None, None
+        return "unknown", None, f"Unsupported declared unit '{declared_unit}'."
+    if rows:
+        norm_map = {_norm_header(k): k for k in rows[0]}
+        for uk in UNIT_COLUMNS:
+            if uk in norm_map:
+                ucol = norm_map[uk]
+                vals = [r[ucol].strip().lower() for r in rows if r[ucol].strip()]
+                if not vals:
+                    return "unknown", ucol, f"Unit column '{ucol}' has no values."
+                mapped = {MONETARY_UNIT_ALIASES.get(v) for v in vals}
+                if None in mapped:
+                    bad = sorted({v for v in vals if v not in MONETARY_UNIT_ALIASES})
+                    return "unknown", ucol, f"Unrecognized monetary unit values in '{ucol}': {bad}"
+                if len(mapped) > 1:
+                    return "mixed", ucol, f"Mixed monetary units in '{ucol}': {sorted(x for x in mapped if x)}"
+                return next(iter(mapped)) or "unknown", ucol, None
+        if "unit" in norm_map:
+            ucol = norm_map["unit"]
+            vals = [r[ucol].strip().lower() for r in rows if r[ucol].strip()]
+            if vals and not all(v in NON_MONETARY_UNITS for v in vals):
+                return "ambiguous", ucol, f"Generic 'unit' column ({vals[:3]}) requires explicit monetary unit confirmation."
+    return amount_unit_for_column(amt_col), None, None
+
+
+def build_contract(
+    rows: list[dict[str, str]],
+    ref: list[dict[str, str]] | None = None,
+    declared_currency: str | None = None,
+    declared_unit: str | None = None,
+) -> dict[str, Any]:
     headers = list(rows[0]) if rows else []
     low_map = {k.lower().strip(): k for k in headers}
+    norm_map = {_norm_header(k): k for k in headers}
+    norm_id = {_norm_header(k) for k in ID_COLUMNS}
+    norm_amt = {_norm_header(k) for k in (*MAJOR_AMOUNT_COLUMNS, *MINOR_AMOUNT_UNITS)}
 
-    primary_key = next((low_map[k] for k in ID_COLUMNS if k in low_map), None)
-    amount_field = next((low_map[k] for k in (*MAJOR_AMOUNT_COLUMNS, *MINOR_AMOUNT_UNITS) if k in low_map), None)
-    currency_field = next((low_map[k] for k in CURRENCY_COLUMNS if k in low_map), None)
+    primary_key = next((low_map[k] for k in ID_COLUMNS if k in low_map), None) or next((norm_map[k] for k in norm_map if k in norm_id), None)
+    amount_field = next((low_map[k] for k in (*MAJOR_AMOUNT_COLUMNS, *MINOR_AMOUNT_UNITS) if k in low_map), None) or next((norm_map[k] for k in norm_map if k in norm_amt), None)
+    currency_field, curr_conflicts, sugg_curr = _resolve_currency_columns(rows)
+    src_unit, unit_field, unit_issue = _resolve_unit_contract(rows, amount_field, declared_unit=declared_unit)
     date_cols = _date_columns(rows)
+    unmapped_temporal = _unmapped_temporal_candidates(rows, date_cols)
 
     suggested: dict[str, str] = {}
     if not primary_key:
@@ -317,17 +441,22 @@ def build_contract(rows: list[dict[str, str]], ref: list[dict[str, str]] | None 
         cand = next((low_map[k] for k in SUGGESTED_AMOUNT_COLUMNS if k in low_map), None)
         if cand:
             suggested[cand] = "amount_field"
-    if not currency_field:
-        cand = next((low_map[k] for k in SUGGESTED_CURRENCY_COLUMNS if k in low_map), None)
-        if cand:
-            suggested[cand] = "currency_field"
+    if not currency_field and sugg_curr:
+        suggested[sugg_curr] = "currency_field"
+    for tc in unmapped_temporal:
+        suggested[tc] = "temporal_field"
+    if unit_issue and unit_field:
+        suggested[unit_field] = "amount_unit"
 
     ref_headers = list(ref[0]) if ref else []
     ref_low = {k.lower().strip(): k for k in ref_headers}
-    ref_primary = next((ref_low[k] for k in ID_COLUMNS if k in ref_low), None)
-    ref_amount = next((ref_low[k] for k in (*MAJOR_AMOUNT_COLUMNS, *MINOR_AMOUNT_UNITS) if k in ref_low), None)
-    ref_currency = next((ref_low[k] for k in CURRENCY_COLUMNS if k in ref_low), None)
+    ref_norm = {_norm_header(k): k for k in ref_headers}
+    ref_primary = next((ref_low[k] for k in ID_COLUMNS if k in ref_low), None) or next((ref_norm[k] for k in ref_norm if k in norm_id), None)
+    ref_amount = next((ref_low[k] for k in (*MAJOR_AMOUNT_COLUMNS, *MINOR_AMOUNT_UNITS) if k in ref_low), None) or next((ref_norm[k] for k in ref_norm if k in norm_amt), None)
+    ref_currency, ref_curr_conflicts, ref_sugg_curr = _resolve_currency_columns(ref) if ref else (None, [], None)
+    ref_unit, ref_unit_field, ref_unit_issue = _resolve_unit_contract(ref, ref_amount, declared_unit=declared_unit) if ref else (None, None, None)
     ref_date_cols = _date_columns(ref) if ref else []
+    ref_unmapped_temporal = _unmapped_temporal_candidates(ref, ref_date_cols) if ref else []
 
     if ref and not ref_primary:
         cand = next((ref_low[k] for k in SUGGESTED_ID_COLUMNS if k in ref_low), None)
@@ -337,6 +466,10 @@ def build_contract(rows: list[dict[str, str]], ref: list[dict[str, str]] | None 
         cand = next((ref_low[k] for k in SUGGESTED_AMOUNT_COLUMNS if k in ref_low), None)
         if cand:
             suggested[f"ref:{cand}"] = "amount_field"
+    if ref and not ref_currency and ref_sugg_curr:
+        suggested[f"ref:{ref_sugg_curr}"] = "currency_field"
+    for tc in ref_unmapped_temporal:
+        suggested[f"ref:{tc}"] = "temporal_field"
 
     matched_dates: list[tuple[str, str, str]] = []
     if ref:
@@ -349,19 +482,33 @@ def build_contract(rows: list[dict[str, str]], ref: list[dict[str, str]] | None 
     required_fields = [f for f in (primary_key, amount_field) if f]
     if currency_field or ref_currency:
         required_fields.extend([f for f in (currency_field,) if f and f not in required_fields])
+    if unit_field:
+        required_fields.append(unit_field)
     for _, src_col, _ in matched_dates:
         if src_col not in required_fields:
             required_fields.append(src_col)
 
     optional_fields = [h for h in headers if h not in required_fields]
-    needs_confirmation = bool(suggested) or (not primary_key) or (not amount_field)
+    fields_compared = [f for f in (primary_key, amount_field, currency_field, unit_field) if f] + [src for _, src, _ in matched_dates]
+    fields_not_compared = [h for h in headers if h not in fields_compared]
+    unmapped_material = list(unmapped_temporal) + ([sugg_curr] if sugg_curr else []) + ([unit_field] if unit_issue and unit_field else [])
+    needs_confirmation = bool(suggested or curr_conflicts or ref_curr_conflicts or unit_issue or ref_unit_issue or not primary_key or not amount_field)
     return {
         "primary_key": primary_key,
         "amount_field": amount_field,
-        "amount_unit": amount_unit_for_column(amount_field),
+        "amount_unit": src_unit,
+        "unit_field": unit_field,
+        "unit_issue": unit_issue or ref_unit_issue,
         "currency_field": currency_field,
+        "declared_currency": declared_currency.strip().upper() if declared_currency else None,
+        "conflicting_currency_fields": curr_conflicts or ([f"ref:{c}" for c in ref_curr_conflicts] if ref_curr_conflicts else []),
         "date_fields": date_cols,
         "matched_date_fields": matched_dates,
+        "unmapped_temporal_candidates": unmapped_temporal,
+        "unmapped_material_fields": unmapped_material,
+        "recognized_fields": fields_compared,
+        "fields_compared": fields_compared,
+        "fields_not_compared": fields_not_compared,
         "required_fields": required_fields,
         "optional_fields": optional_fields,
         "supported_transformations": list(ALL_REPAIRS),
@@ -369,7 +516,8 @@ def build_contract(rows: list[dict[str, str]], ref: list[dict[str, str]] | None 
         "reference_fields": {
             "primary_key": ref_primary,
             "amount_field": ref_amount,
-            "amount_unit": amount_unit_for_column(ref_amount) if ref else None,
+            "amount_unit": ref_unit,
+            "unit_field": ref_unit_field,
             "currency_field": ref_currency,
             "date_fields": ref_date_cols,
         },
@@ -403,10 +551,7 @@ def fields(rows: list[dict[str, str]]) -> tuple[str | None, str | None]:
 
 
 def _currency_field(rows: list[dict[str, str]]) -> str | None:
-    if not rows:
-        return None
-    names = {key.lower().strip(): key for key in rows[0]}
-    return next((names[k] for k in CURRENCY_COLUMNS if k in names), None)
+    return _resolve_currency_columns(rows)[0]
 
 
 def _date_issues(rows: list[dict[str, str]], locale: str | None = None) -> list[dict[str, str]]:
@@ -484,20 +629,28 @@ def ledger(rows: list[dict[str, str]] | None) -> dict[str, Decimal] | None:
     return out
 
 
-def _effective_row_currency(row: dict[str, str], curr_col: str | None, amt_col: str | None) -> tuple[str | None, str | None]:
+def _effective_row_currency(
+    row: dict[str, str],
+    curr_col: str | None,
+    amt_col: str | None,
+    declared_currency: str | None = None,
+) -> tuple[str | None, str | None]:
     decl = row[curr_col].strip().upper() if curr_col else ""
     if curr_col and not decl:
         return None, "missing"
     if decl and decl not in ISO_CURRENCIES:
         return decl, "unsupported"
+    eff_decl = decl or (declared_currency.strip().upper() if declared_currency else "")
+    if eff_decl and eff_decl not in ISO_CURRENCIES:
+        return eff_decl, "unsupported"
     if amt_col:
-        _, cell_ccy, _, err = parse_money_cell(row[amt_col], declared_currency=decl or None)
+        _, cell_ccy, _, err = parse_money_cell(row[amt_col], declared_currency=eff_decl or None)
         if err == "Dollar sign '$' is ambiguous (USD/CAD/AUD/SGD) without explicit currency column.":
             return None, "ambiguous_symbol"
         if err and ("conflicts" in err or "disagrees" in err):
             return cell_ccy, "conflict"
-        return decl or cell_ccy, None
-    return decl or None, None
+        return eff_decl or cell_ccy, None
+    return eff_decl or None, None
 
 
 def evaluate_checks(
@@ -508,8 +661,11 @@ def evaluate_checks(
     plan: list[str] | None = None,
     locale: str | None = None,
     fx_policy: dict[str, Any] | None = None,
+    declared_currency: str | None = None,
+    declared_unit: str | None = None,
+    declared_timezone: str | None = None,
 ) -> dict[str, Any]:
-    contract = build_contract(rows, ref)
+    contract = build_contract(rows, ref, declared_currency=declared_currency, declared_unit=declared_unit)
     ident = contract["primary_key"]
     amt_col = contract["amount_field"]
     curr_col = contract["currency_field"]
@@ -566,18 +722,23 @@ def evaluate_checks(
 
     curr_issue_ids: list[str] = []
     curr_reasons: list[str] = []
+    if contract["conflicting_currency_fields"]:
+        curr_reasons.append(f"Conflicting currency columns in file: {contract['conflicting_currency_fields']}")
     src_curr_by_key: dict[str, str | None] = {}
     ref_curr_by_key: dict[str, str | None] = {}
     src_currencies_seen: set[str] = set()
     for i, r in enumerate(rows, 2):
         rid = r[ident].strip() if ident else f"row-{i}"
-        ccy, c_err = _effective_row_currency(r, curr_col, amt_col)
+        ccy, c_err = _effective_row_currency(r, curr_col, amt_col, declared_currency=declared_currency)
         src_curr_by_key[rid] = ccy
         if ccy:
             src_currencies_seen.add(ccy)
         if c_err:
             curr_issue_ids.append(rid)
             curr_reasons.append(f"{rid}: {c_err}")
+        elif ccy is None:
+            curr_issue_ids.append(rid)
+            curr_reasons.append(f"{rid}: missing currency metadata")
     if len(src_currencies_seen) > 1 and not fx_policy:
         curr_reasons.append(f"Mixed currencies in batch: {sorted(src_currencies_seen)}")
     if ref:
@@ -585,27 +746,35 @@ def evaluate_checks(
         ref_amt = contract["reference_fields"]["amount_field"]
         for i, r in enumerate(ref, 2):
             rid = r[ref_id].strip() if ref_id else f"ref-{i}"
-            r_ccy, r_err = _effective_row_currency(r, ref_curr_col, ref_amt)
+            r_ccy, r_err = _effective_row_currency(r, ref_curr_col, ref_amt, declared_currency=declared_currency)
             ref_curr_by_key[rid] = r_ccy
             if r_err:
                 curr_issue_ids.append(rid)
                 curr_reasons.append(f"ref {rid}: {r_err}")
+            elif r_ccy is None:
+                curr_issue_ids.append(rid)
+                curr_reasons.append(f"ref {rid}: missing currency metadata")
         for rid, s_ccy in src_curr_by_key.items():
             if rid in ref_curr_by_key:
                 r_ccy = ref_curr_by_key[rid]
                 if (s_ccy or "") != (r_ccy or ""):
-                    if not (s_ccy is None and r_ccy is None):
-                        curr_issue_ids.append(rid)
-                        if not s_ccy or not r_ccy:
-                            curr_reasons.append(f"{rid}: missing currency metadata ({s_ccy or 'none'} vs {r_ccy or 'none'})")
-                        else:
-                            curr_reasons.append(f"{rid}: currency mismatch ({s_ccy} vs {r_ccy}); implicit conversion rejected")
+                    curr_issue_ids.append(rid)
+                    if not s_ccy or not r_ccy:
+                        curr_reasons.append(f"{rid}: missing currency metadata ({s_ccy or 'none'} vs {r_ccy or 'none'})")
+                    else:
+                        curr_reasons.append(f"{rid}: currency mismatch ({s_ccy} vs {r_ccy}); implicit conversion rejected")
 
     unit_ok = True
     unit_reason = None
-    if ref and src_unit != ref_unit:
+    if contract["unit_issue"]:
+        unit_ok = False
+        unit_reason = contract["unit_issue"]
+    elif ref and src_unit != ref_unit:
         unit_ok = False
         unit_reason = f"Unit mismatch: source '{amt_col}' ({src_unit}) vs reference '{contract['reference_fields']['amount_field']}' ({ref_unit})."
+    elif src_unit in ("unknown", "mixed", "ambiguous"):
+        unit_ok = False
+        unit_reason = f"Source amount unit '{src_unit}' requires explicit confirmation."
     elif src_unit in ("paise", "cents") and not ref:
         unit_reason = f"Source uses minor unit ({src_unit}); confirm target unit before reconciliation."
 
@@ -653,9 +822,18 @@ def evaluate_checks(
                 else:
                     ref_date_map[rid] = iso
             for rid, s_iso in parsed_src_dates.get(src_dcol, {}).items():
-                if rid in ref_date_map and ref_date_map[rid] != s_iso:
-                    date_recon_ids.append(rid)
-                    date_recon_msgs.append(f"{rid} {src_dcol}: {s_iso} vs reference {ref_dcol} {ref_date_map[rid]}")
+                if rid in ref_date_map:
+                    r_iso = ref_date_map[rid]
+                    if ("T" in s_iso and "T" in r_iso) and (s_iso.endswith("Z") != r_iso.endswith("Z")) and not declared_timezone:
+                        date_recon_ids.append(rid)
+                        date_recon_msgs.append(f"{rid} {src_dcol}: naive vs timezone-aware timestamp requires explicit timezone policy")
+                    elif r_iso != s_iso:
+                        date_recon_ids.append(rid)
+                        date_recon_msgs.append(f"{rid} {src_dcol}: {s_iso} vs reference {ref_dcol} {r_iso}")
+    elif ref and contract["date_fields"] and contract["reference_fields"]["date_fields"] and not contract["matched_date_fields"]:
+        date_recon_msgs.append(
+            f"Temporal columns differ semantically ({contract['date_fields']} vs {contract['reference_fields']['date_fields']}) and require explicit mapping"
+        )
 
     coverage_ok = expected is not None and set(keys) == set(expected) and len(keys) == len(expected)
     missing_cov_ids = sorted(set(expected or {}) - set(keys)) + sorted(set(keys) - set(expected or {})) if expected is not None else []
@@ -680,7 +858,10 @@ def evaluate_checks(
     hold_ids: list[str] = []
     if hold is not None and holdref is not None:
         hold_applied, _ = apply_plan(hold, plan or [], locale=locale) if plan else (hold, [])
-        hold_eval = _evaluate_holdout_pair(rows, expected, hold_applied, holdref, locale=locale)
+        hold_eval = _evaluate_holdout_pair(
+            rows, expected, hold_applied, holdref, locale=locale,
+            declared_currency=declared_currency, declared_unit=declared_unit, declared_timezone=declared_timezone,
+        )
         hold_ok = hold_eval["passed"]
         hold_status = "PASS" if hold_ok else ("NEEDS_EVIDENCE" if hold_eval["needs_evidence"] else "FAIL")
         hold_reason = hold_eval["reason"]
@@ -782,7 +963,10 @@ def evaluate_checks(
         {
             "name": "Per-transaction date reconciliation",
             "passed": bool(ref and contract["matched_date_fields"]) and not date_recon_msgs,
-            "status": "NOT_APPLICABLE" if not (ref and contract["matched_date_fields"]) else ("PASS" if not date_recon_msgs else "FAIL"),
+            "status": (
+                "NEEDS_EVIDENCE" if any("timezone policy" in m or "explicit mapping" in m for m in date_recon_msgs)
+                else ("NOT_APPLICABLE" if not (ref and contract["matched_date_fields"]) else ("PASS" if not date_recon_msgs else "FAIL"))
+            ),
             "evidence": f"Matched date columns: {[g for g, _, _ in contract['matched_date_fields']] or ['none']}",
             "failure_reason": date_recon_msgs[0] if date_recon_msgs else None,
             "affected_ids": list(dict.fromkeys(date_recon_ids))[:10],
@@ -870,6 +1054,9 @@ def _evaluate_holdout_pair(
     hold: list[dict[str, str]],
     holdref: list[dict[str, str]],
     locale: str | None = None,
+    declared_currency: str | None = None,
+    declared_unit: str | None = None,
+    declared_timezone: str | None = None,
 ) -> dict[str, Any]:
     if not hold or not holdref:
         return {"passed": False, "needs_evidence": True, "reason": "Empty separate holdout batch or reference.", "affected_ids": []}
@@ -878,7 +1065,10 @@ def _evaluate_holdout_pair(
     expected_hold = ledger(holdref)
     if expected_hold is None or expected_source is None or not set(expected_hold).isdisjoint(expected_source):
         return {"passed": False, "needs_evidence": False, "reason": "Holdout keys overlap primary batch or reference ledger is invalid.", "affected_ids": []}
-    sub = evaluate_checks(hold, ref=holdref, locale=locale)
+    sub = evaluate_checks(
+        hold, ref=holdref, locale=locale,
+        declared_currency=declared_currency, declared_unit=declared_unit, declared_timezone=declared_timezone,
+    )
     blocking_fails = [c for c in sub["checks_detail"] if c["name"] != "Holdout verification" and c["blocking"] and not c["passed"] and c["status"] != "NOT_APPLICABLE"]
     if blocking_fails:
         first = blocking_fails[0]
@@ -932,13 +1122,9 @@ def determine_verdict(eval_result: dict[str, Any], has_reference: bool, ref_inva
         c for c in details
         if c["name"] != "Holdout verification" and c["status"] == "NEEDS_EVIDENCE" and c["blocking"]
     ]
-    if primary_failed:
+    if primary_failed or (hold_entry and hold_entry["status"] == "FAIL"):
         return "REJECTED"
-    if primary_needs_ev:
-        return "NEEDS EVIDENCE"
-    if hold_entry and hold_entry["status"] == "FAIL":
-        return "REJECTED"
-    if hold_entry and hold_entry["status"] == "NEEDS_EVIDENCE":
+    if primary_needs_ev or (hold_entry and hold_entry["status"] == "NEEDS_EVIDENCE"):
         return "NEEDS EVIDENCE"
     if eval_result.get("holdout_passed") is True and not any(c["status"] in ("FAIL", "NEEDS_EVIDENCE") for c in details if c["name"] != "Holdout verification"):
         return "VERIFIED"
@@ -1236,7 +1422,7 @@ def demo(case: str) -> dict[str, Any]:
 
     def make(seed: int) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
         rng = random.Random(seed)
-        clean = [dict(order_id=f"TX-{seed+i}", amount=str(rng.randrange(1200, 9600)), channel=rng.choice(["Web", "Retail"])) for i in range(36)]
+        clean = [dict(order_id=f"TX-{seed+i}", amount=str(rng.randrange(1200, 9600)), currency="INR", channel=rng.choice(["Web", "Retail"])) for i in range(36)]
         source = [r.copy() for r in clean]
         if case in ("duplicate", "mixed"):
             source += [r.copy() for r in source[5:9]]
