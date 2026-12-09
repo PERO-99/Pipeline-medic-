@@ -44,6 +44,18 @@ class ApiTests(unittest.TestCase):
         for blocked in ("/.env", "/lab", "/diagnostics", "/api/cases"):
             self.assertEqual(self.request("GET", blocked)[0], 404)
 
+    def test_vercel_rewrite_routing(self):
+        st_root, _, html = self.request("GET", "/api/index?__path=/")
+        self.assertEqual(st_root, 200)
+        self.assertIn("LedgerGuard", html.decode("utf-8"))
+        self.assertEqual(self.request("GET", "/api/index")[0], 200)
+        self.assertEqual(self.request("GET", "/api/index?__path=/console.css")[0], 200)
+        self.assertEqual(self.request("GET", "/api/index?__path=/healthz")[0], 200)
+        self.assertEqual(self.request("GET", "/api/index?__path=/.env")[0], 404)
+        st_post, _, body = self.request("POST", "/api/index?__path=/api/triage", {"goal": "Fix duplicate orders", "mode": "demo"})
+        self.assertEqual(st_post, 200)
+        self.assertEqual(json.loads(body)["status"], "VERIFIED")
+
     def test_security_headers_compression_and_accessibility_markup(self):
         self.assertTrue(issubclass(vercel_handler, BaseHTTPRequestHandler))
         status, headers, raw_html = self.request("GET", "/")

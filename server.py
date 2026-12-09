@@ -10,7 +10,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from agent import SCENARIOS, GoalRejectedError, TtlCache, parse_goal, run_triage
 from operations import demo, ingest
@@ -119,8 +119,24 @@ class Handler(BaseHTTPRequestHandler):
         if payload:
             self.wfile.write(payload)
 
+    def _request_path(self) -> str:
+        parts = urlsplit(self.path)
+        if parts.path == "/api/index":
+            qs = parse_qs(parts.query, keep_blank_values=True)
+            if qs.get("__path"):
+                target = urlsplit(qs["__path"][0]).path
+                return target if target.startswith("/") else "/" + target
+            for hdr in ("X-Vercel-Original-Url", "X-Invoke-Path", "X-Matched-Path"):
+                val = self.headers.get(hdr)
+                if val:
+                    candidate = urlsplit(val).path
+                    if candidate and not candidate.startswith("/api/index"):
+                        return candidate
+            return "/"
+        return parts.path
+
     def do_GET(self) -> None:
-        path = urlsplit(self.path).path
+        path = self._request_path()
         assets = {
             "/": ("index.html", "text/html; charset=utf-8", "no-store"),
             "/console.css": ("console.css", "text/css; charset=utf-8", "public, max-age=300"),
@@ -235,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             UPLOAD_SLOTS.release()
 
     def do_POST(self) -> None:
-        path = urlsplit(self.path).path
+        path = self._request_path()
         req_id = uuid.uuid4().hex[:12]
         if path not in ("/api/triage", "/api/investigate"):
             return self.reply(404, {"error": "Unknown path"}, request_id=req_id)
