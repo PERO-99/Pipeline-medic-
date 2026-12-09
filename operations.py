@@ -653,26 +653,10 @@ def _effective_row_currency(
     return eff_decl or None, None
 
 
-def evaluate_checks(
-    rows: list[dict[str, str]],
-    ref: list[dict[str, str]] | None = None,
-    hold: list[dict[str, str]] | None = None,
-    holdref: list[dict[str, str]] | None = None,
-    plan: list[str] | None = None,
-    locale: str | None = None,
-    fx_policy: dict[str, Any] | None = None,
-    declared_currency: str | None = None,
-    declared_unit: str | None = None,
-    declared_timezone: str | None = None,
-) -> dict[str, Any]:
-    contract = build_contract(rows, ref, declared_currency=declared_currency, declared_unit=declared_unit)
+def _eval_identifiers_and_amounts(rows: list[dict[str, str]], contract: dict[str, Any]) -> dict[str, Any]:
     ident = contract["primary_key"]
     amt_col = contract["amount_field"]
     curr_col = contract["currency_field"]
-    ref_curr_col = contract["reference_fields"]["currency_field"]
-    src_unit = contract["amount_unit"]
-    ref_unit = contract["reference_fields"]["amount_unit"]
-
     keys = [r[ident] for r in rows] if ident else []
     bad_id_keys = [k or "<blank>" for k in keys if not k or k != k.strip()]
     dup_seen: set[str] = set()
@@ -680,9 +664,9 @@ def evaluate_checks(
     conflicting_dup_keys: list[str] = []
     key_rows: dict[str, list[dict[str, str]]] = {}
     for r in rows:
-        k = r[ident].strip() if ident else ""
         if not ident:
             continue
+        k = r[ident].strip()
         if k in dup_seen:
             dup_keys.append(k)
         dup_seen.add(k)
@@ -711,14 +695,37 @@ def evaluate_checks(
             parsed_amounts.append(val)
             parsed_magnitude_by_key[rid] = val
 
-    expected = ledger(ref) if ref else None
-    actual = ledger(rows)
+    missing_req_ids = [
+        (r[ident] if ident else f"row-{i}")
+        for i, r in enumerate(rows, 2)
+        if any(not r[req].strip() for req in contract["required_fields"])
+    ]
+    return {
+        "keys": keys,
+        "bad_id_keys": bad_id_keys,
+        "dup_keys": dup_keys,
+        "conflicting_dup_keys": conflicting_dup_keys,
+        "bad_amt_ids": bad_amt_ids,
+        "ambig_amt_ids": ambig_amt_ids,
+        "parsed_amounts": parsed_amounts,
+        "parsed_magnitude_by_key": parsed_magnitude_by_key,
+        "missing_req_ids": missing_req_ids,
+    }
 
-    missing_req_ids: list[str] = []
-    for i, r in enumerate(rows, 2):
-        rid = r[ident] if ident else f"row-{i}"
-        if any(not r[req].strip() for req in contract["required_fields"]):
-            missing_req_ids.append(rid)
+
+def _eval_currency_and_unit(
+    rows: list[dict[str, str]],
+    ref: list[dict[str, str]] | None,
+    contract: dict[str, Any],
+    fx_policy: dict[str, Any] | None,
+    declared_currency: str | None,
+) -> dict[str, Any]:
+    ident = contract["primary_key"]
+    amt_col = contract["amount_field"]
+    curr_col = contract["currency_field"]
+    ref_curr_col = contract["reference_fields"]["currency_field"]
+    src_unit = contract["amount_unit"]
+    ref_unit = contract["reference_fields"]["amount_unit"]
 
     curr_issue_ids: list[str] = []
     curr_reasons: list[str] = []
@@ -777,7 +784,23 @@ def evaluate_checks(
         unit_reason = f"Source amount unit '{src_unit}' requires explicit confirmation."
     elif src_unit in ("paise", "cents") and not ref:
         unit_reason = f"Source uses minor unit ({src_unit}); confirm target unit before reconciliation."
+    return {
+        "curr_issue_ids": curr_issue_ids,
+        "curr_reasons": curr_reasons,
+        "src_currencies_seen": src_currencies_seen,
+        "unit_ok": unit_ok,
+        "unit_reason": unit_reason,
+    }
 
+
+def _eval_dates(
+    rows: list[dict[str, str]],
+    ref: list[dict[str, str]] | None,
+    contract: dict[str, Any],
+    locale: str | None,
+    declared_timezone: str | None,
+) -> dict[str, Any]:
+    ident = contract["primary_key"]
     date_err_ids: list[str] = []
     date_err_msgs: list[str] = []
     date_cols = contract["date_fields"]
@@ -834,6 +857,60 @@ def evaluate_checks(
         date_recon_msgs.append(
             f"Temporal columns differ semantically ({contract['date_fields']} vs {contract['reference_fields']['date_fields']}) and require explicit mapping"
         )
+    return {
+        "date_err_ids": date_err_ids,
+        "date_err_msgs": date_err_msgs,
+        "date_cols": date_cols,
+        "date_recon_ids": date_recon_ids,
+        "date_recon_msgs": date_recon_msgs,
+    }
+
+
+def evaluate_checks(
+    rows: list[dict[str, str]],
+    ref: list[dict[str, str]] | None = None,
+    hold: list[dict[str, str]] | None = None,
+    holdref: list[dict[str, str]] | None = None,
+    plan: list[str] | None = None,
+    locale: str | None = None,
+    fx_policy: dict[str, Any] | None = None,
+    declared_currency: str | None = None,
+    declared_unit: str | None = None,
+    declared_timezone: str | None = None,
+) -> dict[str, Any]:
+    contract = build_contract(rows, ref, declared_currency=declared_currency, declared_unit=declared_unit)
+    ident = contract["primary_key"]
+    amt_col = contract["amount_field"]
+    src_unit = contract["amount_unit"]
+    ref_unit = contract["reference_fields"]["amount_unit"]
+
+    id_amt = _eval_identifiers_and_amounts(rows, contract)
+    keys = id_amt["keys"]
+    bad_id_keys = id_amt["bad_id_keys"]
+    dup_keys = id_amt["dup_keys"]
+    conflicting_dup_keys = id_amt["conflicting_dup_keys"]
+    bad_amt_ids = id_amt["bad_amt_ids"]
+    ambig_amt_ids = id_amt["ambig_amt_ids"]
+    parsed_amounts = id_amt["parsed_amounts"]
+    parsed_magnitude_by_key = id_amt["parsed_magnitude_by_key"]
+    missing_req_ids = id_amt["missing_req_ids"]
+
+    expected = ledger(ref) if ref else None
+    actual = ledger(rows)
+
+    ccy_unit = _eval_currency_and_unit(rows, ref, contract, fx_policy, declared_currency)
+    curr_issue_ids = ccy_unit["curr_issue_ids"]
+    curr_reasons = ccy_unit["curr_reasons"]
+    src_currencies_seen = ccy_unit["src_currencies_seen"]
+    unit_ok = ccy_unit["unit_ok"]
+    unit_reason = ccy_unit["unit_reason"]
+
+    dt_eval = _eval_dates(rows, ref, contract, locale, declared_timezone)
+    date_err_ids = dt_eval["date_err_ids"]
+    date_err_msgs = dt_eval["date_err_msgs"]
+    date_cols = dt_eval["date_cols"]
+    date_recon_ids = dt_eval["date_recon_ids"]
+    date_recon_msgs = dt_eval["date_recon_msgs"]
 
     coverage_ok = expected is not None and set(keys) == set(expected) and len(keys) == len(expected)
     missing_cov_ids = sorted(set(expected or {}) - set(keys)) + sorted(set(keys) - set(expected or {})) if expected is not None else []
