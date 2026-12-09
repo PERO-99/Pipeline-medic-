@@ -128,6 +128,30 @@ function summarizeCheckCounts(data) {
   };
 }
 
+const FAILURE_HEADLINE_LABELS = {
+  'Per-transaction amount reconciliation': 'amount mismatch',
+  'Per-transaction date reconciliation': 'date mismatch',
+  'Currency consistency': 'currency mismatch',
+  'Amount-unit consistency': 'amount-unit mismatch',
+  'Holdout verification': 'holdout verification failed',
+  'Total reconciliation': 'total reconciliation failed',
+  'Identifier completeness': 'missing transaction IDs',
+  'Identifier uniqueness': 'duplicate transaction IDs',
+  'Duplicate transaction handling': 'conflicting duplicate transactions',
+  'Numeric amount validity': 'invalid amount values',
+  'Date validity': 'invalid transaction dates',
+  'Required-field completeness': 'missing required fields',
+  'Schema compatibility': 'incompatible schema',
+  'Reference coverage': 'reference coverage failed'
+};
+
+function summarizeRejectionHeadline(data, failing) {
+  if (!failing) return data.headline || 'Export blocked.';
+  const label = FAILURE_HEADLINE_LABELS[failing.name] || String(failing.name || failing.failure_reason || 'verification failed').toLowerCase();
+  const recordId = Array.isArray(failing.affected_ids) && failing.affected_ids.length ? String(failing.affected_ids[0]) : '';
+  return 'Export blocked: ' + label + (recordId ? ' on ' + recordId : '') + '.';
+}
+
 function summarizeOutcome(data) {
   const changes = Array.isArray(data.changes) ? data.changes : [];
   let dupes = 0;
@@ -149,11 +173,14 @@ function summarizeOutcome(data) {
   if (trimmed) parts.push(trimmed + ' ID' + (trimmed === 1 ? '' : 's') + ' corrected');
   if (amounts) parts.push(amounts + ' amount' + (amounts === 1 ? '' : 's') + ' normalized');
   if (dates) parts.push(dates + ' date' + (dates === 1 ? '' : 's') + ' standardized');
-  const headline = parts.length ? parts.join(', ') : (data.headline || 'Investigation complete');
 
   const failing = Array.isArray(data.checks_detail)
-    ? data.checks_detail.find(c => (c.status === 'FAIL' || c.status === 'NEEDS_EVIDENCE') && c.failure_reason)
+    ? (data.checks_detail.find(c => c.status === 'FAIL' && c.blocking) ||
+       data.checks_detail.find(c => (c.status === 'FAIL' || c.status === 'NEEDS_EVIDENCE') && c.failure_reason))
     : null;
+  const headline = data.status === 'REJECTED'
+    ? summarizeRejectionHeadline(data, failing)
+    : (parts.length ? parts.join(', ') : (data.headline || 'Investigation complete'));
   const reason = failing ? failing.failure_reason : ((Array.isArray(data.issues) && data.issues[0] && data.issues[0].evidence) || data.summary || '');
 
   let detail;

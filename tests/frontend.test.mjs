@@ -42,6 +42,8 @@ test('HTML and CSS uphold keyboard focus and semantic landmarks', () => {
   assert.match(html, /id="themeBtn"[^>]*aria-pressed="false"/);
   assert.match(html, /<h1[^>]*id="triageHeading"[^>]*>Fix a broken sales import<\/h1>/);
   assert.match(html, /<button[^>]*id="runBtn"[^>]*>Run sample repair<\/button>/);
+  assert.match(html, /Four duplicate rows and an order ID with trailing whitespace\. Can the batch be reconciled\?/);
+  assert.doesNotMatch(html, /6\/6 \+ holdout/);
   assert.doesNotMatch(html, /Run Settlement drift demo/);
   assert.match(css, /\.segment:has\(input:focus-visible\)/);
   assert.match(css, /prefers-reduced-motion:reduce/);
@@ -77,9 +79,40 @@ test('summarizeCheckCounts, summarizeOutcome, and summarizeTrace reflect N/A che
 
   const rejected = ui.summarizeOutcome({
     status: 'REJECTED',
-    checks_detail: [{ status: 'FAIL', failure_reason: 'TX-002 differs by 150.00' }]
+    checks_detail: [{
+      name: 'Per-transaction amount reconciliation',
+      status: 'FAIL',
+      blocking: true,
+      affected_ids: ['TX-4103'],
+      failure_reason: "Amount mismatch on ['TX-4103']"
+    }]
   });
-  assert.match(rejected.detail, /Export blocked: TX-002 differs by 150\.00/);
+  assert.equal(rejected.headline, 'Export blocked: amount mismatch on TX-4103.');
+  assert.match(rejected.detail, /Export blocked: Amount mismatch on \['TX-4103'\]/);
+
+  const rejectedCurrency = ui.summarizeOutcome({
+    status: 'REJECTED',
+    checks_detail: [{
+      name: 'Currency consistency',
+      status: 'FAIL',
+      blocking: true,
+      affected_ids: ['TX-9001'],
+      failure_reason: 'Conflicting currency USD vs INR'
+    }]
+  });
+  assert.equal(rejectedCurrency.headline, 'Export blocked: currency mismatch on TX-9001.');
+
+  const rejectedNoId = ui.summarizeOutcome({
+    status: 'REJECTED',
+    checks_detail: [{
+      name: 'Total reconciliation',
+      status: 'FAIL',
+      blocking: true,
+      affected_ids: [],
+      failure_reason: 'Aggregate batch total disagrees with reference.'
+    }]
+  });
+  assert.equal(rejectedNoId.headline, 'Export blocked: total reconciliation failed.');
 
   const needsEvidence = ui.summarizeOutcome({
     status: 'NEEDS EVIDENCE',
