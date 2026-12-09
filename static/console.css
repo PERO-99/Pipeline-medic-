@@ -95,7 +95,7 @@ aside{width:248px;flex:none;background:var(--surface);border-right:1px solid var
 .pagehead{margin-bottom:22px;animation:fadeUp .35s ease both}
 .kicker{display:inline-flex;align-items:center;gap:8px;font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--accent);background:var(--accent-soft);border:1px solid rgba(56,189,248,.28);padding:4px 10px;border-radius:999px}
 .kicker i{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:ping 2.2s infinite}
-h1{margin:10px 0 6px;font-size:clamp(28px,3.6vw,40px);letter-spacing:-.035em;line-height:1.1}
+h1,.pagehead h2{margin:10px 0 6px;font-size:clamp(28px,3.6vw,40px);letter-spacing:-.035em;line-height:1.1}
 h2,h3,h4{margin:0;letter-spacing:-.02em}
 .pagehead p{margin:0;color:var(--muted);max-width:740px}
 .workspace{display:grid;grid-template-columns:minmax(310px,390px) minmax(0,1fr);gap:20px;align-items:start}

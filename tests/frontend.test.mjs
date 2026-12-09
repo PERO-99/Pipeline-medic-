@@ -41,6 +41,8 @@ test('HTML and CSS uphold keyboard focus and semantic landmarks', () => {
   assert.match(html, /id="liveStatus"[^>]*aria-live="polite"/);
   assert.match(html, /id="themeBtn"[^>]*aria-pressed="false"/);
   assert.match(html, /<h1[^>]*id="triageHeading"[^>]*>Fix a broken sales import<\/h1>/);
+  assert.equal((html.match(/<h1\b/g) || []).length, 1);
+  assert.match(html, /<h2[^>]*id="methodHeading"[^>]*>Methodology<\/h2>/);
   assert.match(html, /<button[^>]*id="runBtn"[^>]*>Run sample repair<\/button>/);
   assert.match(html, /Four duplicate rows and an order ID with trailing whitespace\. Can the batch be reconciled\?/);
   assert.doesNotMatch(html, /6\/6 \+ holdout/);

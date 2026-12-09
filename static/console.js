@@ -244,14 +244,14 @@ function showRunning(mode, hasFiles) {
 
   const s1 = el(list, 'li', '', 'titem');
   s1.dataset.state = 'done';
-  el(s1, 'span', '✓', 'ticon');
+  el(s1, 'span', '✓', 'ticon').setAttribute('aria-hidden', 'true');
   const b1 = el(s1, 'div', '', 'tbody');
   el(b1, 'strong', 'Request validated & wrapped safely');
   el(b1, 'span', hasFiles ? 'Uploaded files bounded and queued for copy-only analysis' : 'Untrusted input isolated from tool authority');
 
   const s2 = el(list, 'li', '', 'titem');
   s2.dataset.state = 'run';
-  el(s2, 'span', '•', 'ticon');
+  el(s2, 'span', '•', 'ticon').setAttribute('aria-hidden', 'true');
   const b2 = el(s2, 'div', '', 'tbody');
   el(b2, 'strong', mode === 'live' ? 'Gemini agent orchestrating tools' : 'Running deterministic pipeline tools');
   el(b2, 'span', 'Profile schema → simulate repair → verify ledger & holdout');
@@ -259,7 +259,7 @@ function showRunning(mode, hasFiles) {
 
   const s3 = el(list, 'li', '', 'titem');
   s3.dataset.state = 'wait';
-  el(s3, 'span', '3', 'ticon');
+  el(s3, 'span', '3', 'ticon').setAttribute('aria-hidden', 'true');
   const b3 = el(s3, 'div', '', 'tbody');
   el(b3, 'strong', 'Assemble verified evidence');
   el(b3, 'span', 'Pending verification verdict');
@@ -410,7 +410,13 @@ function renderChartAndChecks(stack, data, counts) {
   const vHead = el(verCard, 'div', '', 'cardhead');
   el(vHead, 'h3', 'Verification checks');
   el(vHead, 'span', counts.headerText);
-  el(el(verCard, 'div', '', 'meter'), 'div').style.width = counts.pct + '%';
+  const meter = el(verCard, 'div', '', 'meter');
+  meter.setAttribute('role', 'progressbar');
+  meter.setAttribute('aria-label', 'Applicable verification checks passed');
+  meter.setAttribute('aria-valuemin', '0');
+  meter.setAttribute('aria-valuemax', '100');
+  meter.setAttribute('aria-valuenow', String(counts.pct));
+  el(meter, 'div').style.width = counts.pct + '%';
   if (Array.isArray(data.checks_detail) && data.checks_detail.length) {
     data.checks_detail.forEach(item => {
       const row = el(verCard, 'div', '', 'chk');
