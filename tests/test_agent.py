@@ -272,6 +272,5 @@ class AutonomousAgentTests(unittest.TestCase):
         self.assertEqual(open_url.call_args.kwargs["timeout"], 9.5)
         with self.assertRaises(ValueError):
             client.generate("bad model!", [])
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False):
-            with self.assertRaises(RuntimeError):
-                client.generate("gemini-3.5-flash-lite", [])
+        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False), self.assertRaises(RuntimeError):
+            client.generate("gemini-3.5-flash-lite", [])

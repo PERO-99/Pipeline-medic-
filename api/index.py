@@ -1,3 +1,5 @@
+"""Vercel serverless entrypoint delegating requests to the shared HTTP handler."""
+
 import sys
 from pathlib import Path
 
@@ -9,4 +11,6 @@ from server import Handler
 
 
 class handler(Handler):
+    """Vercel Python runtime handler subclass."""
+
     pass

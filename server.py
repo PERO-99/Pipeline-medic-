@@ -1,3 +1,5 @@
+"""HTTP server and Vercel-compatible request handler for LedgerGuard."""
+
 import base64
 import gzip
 import hashlib
@@ -7,6 +9,7 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -33,6 +36,7 @@ FAVICON_SVG = (
 
 
 def reserve_live_call(user: str = "local") -> tuple[bool, int]:
+    """Reserve a live-model quota slot within global and per-user rolling windows."""
     with LOCK:
         now = time.monotonic()
         BUDGET[:] = [(t, u) for t, u in BUDGET if now - t < 60]
@@ -45,7 +49,10 @@ def reserve_live_call(user: str = "local") -> tuple[bool, int]:
 
 
 class Handler(BaseHTTPRequestHandler):
+    """HTTP request handler serving static UI assets and reconciliation APIs."""
+
     def _client_key(self) -> str:
+        """Resolve client rate-limit identity using trusted proxy headers when configured."""
         account = getattr(self, "account", None)
         if account:
             return str(account)
@@ -56,27 +63,34 @@ class Handler(BaseHTTPRequestHandler):
         return self.client_address[0] if self.client_address else "local"
 
     def parse_request(self) -> bool:
+        """Validate HTTP request framing and optional Basic authentication."""
         if not super().parse_request():
             return False
         configured = os.getenv("MEDIC_USERS_JSON")
-        if configured:
-            try:
-                credentials = self.headers.get("Authorization", "")
-                scheme, encoded = credentials.split(" ", 1)
-                user, password = base64.b64decode(encoded, validate=True).decode().split(":", 1)
-                secret = json.loads(configured).get(user)
-                if scheme.lower() == "basic" and isinstance(secret, str) and hmac.compare_digest(secret.encode(), password.encode()):
-                    self.account = user
-                    return True
-            except (ValueError, TypeError, AttributeError):
-                pass
-            self.reply(
-                401,
-                {"error": "Authentication required."},
-                extra_headers={"WWW-Authenticate": 'Basic realm="LedgerGuard"'},
-            )
-            return False
-        return True
+        if not configured:
+            return True
+        if self._authenticate_basic(configured):
+            return True
+        self.reply(
+            401,
+            {"error": "Authentication required."},
+            extra_headers={"WWW-Authenticate": 'Basic realm="LedgerGuard"'},
+        )
+        return False
+
+    def _authenticate_basic(self, configured_users_json: str) -> bool:
+        """Verify HTTP Basic credentials against configured workspace accounts."""
+        try:
+            credentials = self.headers.get("Authorization", "")
+            scheme, encoded = credentials.split(" ", 1)
+            user, password = base64.b64decode(encoded, validate=True).decode().split(":", 1)
+            secret = json.loads(configured_users_json).get(user)
+            if scheme.lower() == "basic" and isinstance(secret, str) and hmac.compare_digest(secret.encode(), password.encode()):
+                self.account = user
+                return True
+        except (ValueError, TypeError, AttributeError):
+            pass
+        return False
 
     def reply(
         self,
@@ -87,11 +101,18 @@ class Handler(BaseHTTPRequestHandler):
         cache_control: str = "no-store",
         extra_headers: dict[str, str] | None = None,
     ) -> None:
+        """Serialize response body with gzip compression and strict security headers."""
         raw = json.dumps(data).encode() if mime == "application/json" else data
         accepts_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower()
-        compress = accepts_gzip and len(raw) > 1024 and (mime.startswith("application/") or mime.startswith("text/") or "svg" in mime)
+        compress = accepts_gzip and len(raw) > 1024 and (
+            mime.startswith("application/") or mime.startswith("text/") or "svg" in mime
+        )
         payload = gzip.compress(raw, compresslevel=5) if compress else raw
         self.send_response(code)
+        csp = (
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+            "form-action 'self'; object-src 'none'"
+        )
         headers = {
             "Content-Type": mime,
             "Content-Length": str(len(payload)),
@@ -103,7 +124,7 @@ class Handler(BaseHTTPRequestHandler):
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
             "Cache-Control": cache_control,
             "Vary": "Accept-Encoding",
-            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+            "Content-Security-Policy": csp,
         }
         if compress:
             headers["Content-Encoding"] = "gzip"
@@ -120,22 +141,24 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
 
     def _request_path(self) -> str:
+        """Resolve canonical request path, including Vercel rewrite query parameters."""
         parts = urlsplit(self.path)
-        if parts.path == "/api/index":
-            qs = parse_qs(parts.query, keep_blank_values=True)
-            if qs.get("__path"):
-                target = urlsplit(qs["__path"][0]).path
-                return target if target.startswith("/") else "/" + target
-            for hdr in ("X-Vercel-Original-Url", "X-Invoke-Path", "X-Matched-Path"):
-                val = self.headers.get(hdr)
-                if val:
-                    candidate = urlsplit(val).path
-                    if candidate and not candidate.startswith("/api/index"):
-                        return candidate
-            return "/"
-        return parts.path
+        if parts.path != "/api/index":
+            return parts.path
+        qs = parse_qs(parts.query, keep_blank_values=True)
+        if qs.get("__path"):
+            target = urlsplit(qs["__path"][0]).path
+            return target if target.startswith("/") else "/" + target
+        for hdr in ("X-Vercel-Original-Url", "X-Invoke-Path", "X-Matched-Path"):
+            val = self.headers.get(hdr)
+            if val:
+                candidate = urlsplit(val).path
+                if candidate and not candidate.startswith("/api/index"):
+                    return candidate
+        return "/"
 
     def do_GET(self) -> None:
+        """Serve health checks, metadata routes, and static UI bundles."""
         path = self._request_path()
         assets = {
             "/": ("index.html", "text/html; charset=utf-8", "no-store"),
@@ -162,7 +185,41 @@ class Handler(BaseHTTPRequestHandler):
         name, mime, cache = assets[path]
         self.reply(200, (STATIC / name).read_bytes(), mime, cache_control=cache)
 
+    def _run_with_cache_and_quota(
+        self,
+        mode: str,
+        cache_key: str,
+        req_id: str,
+        unavailable_msg: str,
+        rate_msg: str,
+        runner: Callable[[], dict[str, Any]],
+    ) -> None:
+        """Execute triage runner directly in demo mode or under cache and quota in live mode."""
+        rate_headers: dict[str, str] | None = None
+        if mode == "live":
+            cached = TRIAGE_CACHE.get(cache_key)
+            if cached:
+                cached.update(cached=True, elapsed=0.0, request_id=req_id)
+                return self.reply(200, cached, request_id=req_id)
+            if not os.getenv("GEMINI_API_KEY"):
+                return self.reply(503, {"error": unavailable_msg}, request_id=req_id)
+            allowed, remaining = reserve_live_call(self._client_key())
+            if not allowed:
+                return self.reply(
+                    429,
+                    {"error": rate_msg},
+                    request_id=req_id,
+                    extra_headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
+                )
+            rate_headers = {"X-RateLimit-Remaining": str(remaining)}
+        result = runner()
+        result["request_id"] = req_id
+        if mode == "live" and result.get("source") == "gemini":
+            TRIAGE_CACHE.set(cache_key, result)
+        return self.reply(200, result, request_id=req_id, extra_headers=rate_headers)
+
     def _triage_request(self, data: Any, req_id: str) -> None:
+        """Parse and execute a scenario or text triage POST request."""
         if not isinstance(data, dict):
             raise ValueError("Invalid triage payload.")
         mode = data.get("mode", "demo")
@@ -178,30 +235,50 @@ class Handler(BaseHTTPRequestHandler):
         parse_goal(goal, scenario_id=scenario_id)
         active_model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
         cache_key = f"triage|{active_model}|{scenario_id or ''}|{locale or ''}|{goal.strip().lower()}"
-        rate_headers: dict[str, str] | None = None
-        if mode == "live":
-            cached = TRIAGE_CACHE.get(cache_key)
-            if cached:
-                cached.update(cached=True, elapsed=0.0, request_id=req_id)
-                return self.reply(200, cached, request_id=req_id)
-            if not os.getenv("GEMINI_API_KEY"):
-                return self.reply(503, {"error": "Live AI mode is not configured on this deployment. Try Demo mode."}, request_id=req_id)
-            allowed, remaining = reserve_live_call(self._client_key())
-            if not allowed:
-                return self.reply(
-                    429,
-                    {"error": "Live request limit reached. Try again in one minute."},
-                    request_id=req_id,
-                    extra_headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
-                )
-            rate_headers = {"X-RateLimit-Remaining": str(remaining)}
-        result = run_triage(goal, scenario_id=scenario_id, mode=mode, locale=locale)
-        result["request_id"] = req_id
-        if mode == "live" and result.get("source") == "gemini":
-            TRIAGE_CACHE.set(cache_key, result)
-        return self.reply(200, result, request_id=req_id, extra_headers=rate_headers)
+        self._run_with_cache_and_quota(
+            mode,
+            cache_key,
+            req_id,
+            "Live AI mode is not configured on this deployment. Try Demo mode.",
+            "Live request limit reached. Try again in one minute.",
+            lambda: run_triage(goal, scenario_id=scenario_id, mode=mode, locale=locale),
+        )
+
+    def _execute_upload_investigation(self, data: dict[str, Any], req_id: str) -> None:
+        """Parse uploaded datasets and dispatch bounded triage execution."""
+        mode = "live" if data.get("planner") == "gemini" else "demo"
+        locale = data.get("locale")
+        if locale is not None and locale not in ("dayfirst", "monthfirst"):
+            raise ValueError("Locale must be dayfirst or monthfirst.")
+        datasets_raw = [ingest(data[k]) if data.get(k) else None for k in ("source", "reference", "holdout", "holdref")]
+        if not datasets_raw[0]:
+            raise ValueError("Choose a source file.")
+        datasets = (datasets_raw[0], datasets_raw[1], datasets_raw[2], datasets_raw[3])
+        default_goal = (
+            f"Diagnose uploaded dataset {data['source'].get('name', 'upload.csv')}, "
+            "simulate permitted repairs on a copy, and verify against available reference ledgers."
+        )
+        goal_text = str(data.get("goal") or "").strip() or default_goal
+        digest = hashlib.sha256(json.dumps(datasets, sort_keys=True).encode()).hexdigest()[:16]
+        active_model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+        cache_key = f"upload|{active_model}|{locale or ''}|{digest}|{goal_text.lower()}"
+
+        def run_upload() -> dict[str, Any]:
+            result = run_triage(goal_text, mode=mode, datasets=datasets, locale=locale)
+            result["dataset_name"] = data["source"].get("name", "upload.csv")
+            return result
+
+        self._run_with_cache_and_quota(
+            mode,
+            cache_key,
+            req_id,
+            "Live AI mode is not configured on this deployment. Try local planner.",
+            "Live request budget reached.",
+            run_upload,
+        )
 
     def _investigate_request(self, data: Any, req_id: str) -> None:
+        """Handle concurrency-limited CSV/XLSX upload triage POST requests."""
         if not isinstance(data, dict) or not data.get("source"):
             raise ValueError("Choose a source dataset.")
         if not UPLOAD_SLOTS.acquire(blocking=False):
@@ -212,43 +289,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra_headers={"Retry-After": "10"},
             )
         try:
-            mode = "live" if data.get("planner") == "gemini" else "demo"
-            locale = data.get("locale")
-            if locale is not None and locale not in ("dayfirst", "monthfirst"):
-                raise ValueError("Locale must be dayfirst or monthfirst.")
-            datasets_raw = [ingest(data[k]) if data.get(k) else None for k in ("source", "reference", "holdout", "holdref")]
-            if not datasets_raw[0]:
-                raise ValueError("Choose a source file.")
-            datasets = (datasets_raw[0], datasets_raw[1], datasets_raw[2], datasets_raw[3])
-            goal_text = str(data.get("goal") or "").strip() or (
-                f"Diagnose uploaded dataset {data['source'].get('name', 'upload.csv')}, simulate permitted repairs on a copy, and verify against available reference ledgers."
-            )
-            rate_headers: dict[str, str] | None = None
-            digest = hashlib.sha256(json.dumps(datasets, sort_keys=True).encode()).hexdigest()[:16]
-            active_model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-            cache_key = f"upload|{active_model}|{locale or ''}|{digest}|{goal_text.lower()}"
-            if mode == "live":
-                cached = TRIAGE_CACHE.get(cache_key)
-                if cached:
-                    cached.update(cached=True, elapsed=0.0, request_id=req_id)
-                    return self.reply(200, cached, request_id=req_id)
-                if not os.getenv("GEMINI_API_KEY"):
-                    return self.reply(503, {"error": "Live AI mode is not configured on this deployment. Try local planner."}, request_id=req_id)
-                allowed, remaining = reserve_live_call(self._client_key())
-                if not allowed:
-                    return self.reply(
-                        429,
-                        {"error": "Live request budget reached."},
-                        request_id=req_id,
-                        extra_headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
-                    )
-                rate_headers = {"X-RateLimit-Remaining": str(remaining)}
-            result = run_triage(goal_text, mode=mode, datasets=datasets, locale=locale)
-            result["dataset_name"] = data["source"].get("name", "upload.csv")
-            result["request_id"] = req_id
-            if mode == "live" and result.get("source") == "gemini":
-                TRIAGE_CACHE.set(cache_key, result)
-            return self.reply(200, result, request_id=req_id, extra_headers=rate_headers)
+            self._execute_upload_investigation(data, req_id)
         except ValueError as err:
             return self.reply(400, {"error": str(err)[:160]}, request_id=req_id)
         except Exception:
@@ -257,6 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             UPLOAD_SLOTS.release()
 
     def do_POST(self) -> None:
+        """Validate origin, content type, and size before routing API POST requests."""
         path = self._request_path()
         req_id = uuid.uuid4().hex[:12]
         if path not in ("/api/triage", "/api/investigate"):
@@ -285,6 +327,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": msg}, request_id=req_id)
 
     def _method_not_allowed(self) -> None:
+        """Reject unsupported HTTP methods while preserving security headers."""
         req_id = uuid.uuid4().hex[:12]
         self.reply(
             405,

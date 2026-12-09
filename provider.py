@@ -1,3 +1,5 @@
+"""Google Gemini HTTP client for bounded tool-calling inference."""
+
 import json
 import os
 import re
@@ -19,17 +21,22 @@ SAFETY_SETTINGS: list[dict[str, str]] = [
 
 
 def _validated_model(model_name: str) -> str:
+    """Validate that a Gemini model identifier contains only safe characters."""
     if not re.fullmatch(r"[a-zA-Z0-9.-]+", model_name):
         raise ValueError("Invalid Gemini model identifier")
     return model_name
 
 
 class GeminiToolClient:
+    """Minimal REST client invoking Gemini function calling with server-side credentials."""
+
     def __init__(self, system_instruction: str, function_declarations: list[dict[str, Any]]) -> None:
+        """Store system prompt and allowed function declarations."""
         self.system_instruction = system_instruction
         self.function_declarations = function_declarations
 
     def generate(self, model: str, contents: list[dict[str, Any]], timeout_s: float = 12.0) -> dict[str, Any]:
+        """Execute one bounded Gemini generateContent call."""
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("Gemini configuration unavailable")

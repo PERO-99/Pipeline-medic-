@@ -5,7 +5,7 @@
   "false_accepts": 0,
   "negative_controls": 300,
   "false_rejects": 0,
-  "mean_analysis_ms": 12.16,
+  "mean_analysis_ms": 2.56,
   "adversarial": {
     "adversarial_cases": 28,
     "matched": 28,
@@ -23,7 +23,7 @@
       "false_success_rate": 0.0,
       "off_domain_rejection_rate": 1.0,
       "mean_tool_calls": 5,
-      "mean_latency_ms": 23.65,
+      "mean_latency_ms": 5.777,
       "total_tokens": 0,
       "token_basis": "zero_model_calls",
       "recovery_rate": null
@@ -36,7 +36,7 @@
       "false_success_rate": 0.0,
       "off_domain_rejection_rate": 1.0,
       "mean_tool_calls": 4,
-      "mean_latency_ms": 17.52,
+      "mean_latency_ms": 6.218,
       "total_tokens": 896,
       "token_basis": "synthetic_scripted_stub",
       "recovery_rate": null
@@ -49,11 +49,11 @@
       "false_success_rate": 0.0,
       "off_domain_rejection_rate": 1.0,
       "mean_tool_calls": 7,
-      "mean_latency_ms": 21.508,
+      "mean_latency_ms": 7.145,
       "total_tokens": 0,
       "token_basis": "zero_model_calls",
       "recovery_rate": 1.0
     }
   ],
-  "total_duration_ms": 5297.53
+  "total_duration_ms": 1149.37
 }

@@ -364,14 +364,7 @@ function renderAuditContents(auditCountNode, auditBodyNode) {
   }
 }
 
-function renderResults(data) {
-  stopTimer();
-  activeRun = data;
-  announce('Triage complete: ' + data.status);
-  const pane = $('#resultsPane');
-  pane.replaceChildren();
-  const stack = el(pane, 'div', '', 'stack');
-
+function renderSummaryCard(stack, data) {
   const summary = el(stack, 'div', '', 'card summarycard');
   const badges = el(summary, 'div', '', 'badges');
   el(badges, 'span', data.status, statusClass(data.status));
@@ -386,25 +379,26 @@ function renderResults(data) {
     const ul = el(summary, 'ul', '', 'nextlist');
     data.next_actions.forEach(a => el(ul, 'li', a));
   }
+  return h2;
+}
 
-  const counts = summarizeCheckCounts(data);
+function renderKpiStrip(stack, data, counts) {
   const kpis = el(stack, 'div', '', 'kpis');
   const k1 = el(kpis, 'div', '', 'kpi');
   el(k1, 'span', 'Source rows');
   animateNumber(el(k1, 'strong', '0'), data.records);
-
   const k2 = el(kpis, 'div', '', 'kpi');
   el(k2, 'span', 'Duplicates caught');
   animateNumber(el(k2, 'strong', '0'), data.duplicates);
-
   const k3 = el(kpis, 'div', '', 'kpi');
   el(k3, 'span', 'Checks passed');
   el(k3, 'strong', counts.kpiText);
-
   const k4 = el(kpis, 'div', '', 'kpi');
   el(k4, 'span', 'Separate holdout');
   el(k4, 'strong', data.holdout === null ? 'Not supplied' : data.holdout ? 'Passed' : 'Failed');
+}
 
+function renderChartAndChecks(stack, data, counts) {
   const grid = el(stack, 'div', '', 'grid2');
   const chartCard = el(grid, 'div', '', 'card');
   const chHead = el(chartCard, 'div', '', 'cardhead');
@@ -416,30 +410,29 @@ function renderResults(data) {
   const vHead = el(verCard, 'div', '', 'cardhead');
   el(vHead, 'h3', 'Verification checks');
   el(vHead, 'span', counts.headerText);
-  const meterFill = el(el(verCard, 'div', '', 'meter'), 'div');
-  meterFill.style.width = counts.pct + '%';
+  el(el(verCard, 'div', '', 'meter'), 'div').style.width = counts.pct + '%';
   if (Array.isArray(data.checks_detail) && data.checks_detail.length) {
     data.checks_detail.forEach(item => {
       const row = el(verCard, 'div', '', 'chk');
       const left = el(row, 'span', item.name);
-      if (item.failure_reason && item.status !== 'NOT_APPLICABLE') {
-        left.title = item.failure_reason;
-      }
+      if (item.failure_reason && item.status !== 'NOT_APPLICABLE') left.title = item.failure_reason;
       const st = item.status;
       if (st === 'PASS') el(row, 'span', '✓ Pass', 'pass');
       else if (st === 'FAIL') el(row, 'span', '× Fail', 'fail');
       else if (st === 'NEEDS_EVIDENCE') el(row, 'span', 'Needs evidence', 'na');
       else el(row, 'span', 'N/A', 'na');
     });
-  } else {
-    Object.entries(data.after).forEach(([label, ok]) => {
-      const row = el(verCard, 'div', '', 'chk');
-      el(row, 'span', label);
-      const needsRef = !data.has_reference && ['Reference coverage', 'Per-order reconciliation', 'Total reconciliation'].includes(label);
-      el(row, 'span', needsRef ? 'No reference' : ok ? '✓ Pass' : '× Fail', needsRef ? 'na' : ok ? 'pass' : 'fail');
-    });
+    return;
   }
+  Object.entries(data.after).forEach(([label, ok]) => {
+    const row = el(verCard, 'div', '', 'chk');
+    el(row, 'span', label);
+    const needsRef = !data.has_reference && ['Reference coverage', 'Per-order reconciliation', 'Total reconciliation'].includes(label);
+    el(row, 'span', needsRef ? 'No reference' : ok ? '✓ Pass' : '× Fail', needsRef ? 'na' : ok ? 'pass' : 'fail');
+  });
+}
 
+function renderRepairCard(stack, data, counts) {
   const repCard = el(stack, 'div', '', 'card');
   const rHead = el(repCard, 'div', '', 'cardhead');
   el(rHead, 'h3', 'Proposed repair & safe export');
@@ -460,9 +453,7 @@ function renderResults(data) {
 
   if (data.changes && data.changes.length) {
     buildTable(repCard, ['Row', 'Record', 'Action', 'Details'], data.changes.map(c => {
-      if (!c.after) {
-        return [c.row, c.record_id || Object.values(c.before)[0], c.action || 'Remove duplicate', c.reason || 'Removed exact duplicate'];
-      }
+      if (!c.after) return [c.row, c.record_id || Object.values(c.before)[0], c.action || 'Remove duplicate', c.reason || 'Removed exact duplicate'];
       const changed = (c.changed_fields && c.changed_fields.length)
         ? c.changed_fields
         : Object.keys(c.before).filter(x => c.before[x] !== c.after[x]);
@@ -475,37 +466,13 @@ function renderResults(data) {
   const approveBtn = el(bar, 'button', approved ? 'Revoke approval' : 'Approve export', approved ? 'btnghost' : 'btnprimary');
   approveBtn.type = 'button';
   approveBtn.disabled = data.status !== 'VERIFIED';
-
   const dlBtn = el(bar, 'button', 'Download repaired CSV', 'btnghost');
   dlBtn.type = 'button';
   dlBtn.disabled = !approved || !data.output || !data.output.length;
-  dlBtn.onclick = () => {
-    if (!data.output || !data.output.length) return;
-    const csvName = exportCsvFilename(activeUploadName, data.scenario_id);
-    downloadFile(csvName, rowsToCsv(data.output), 'text/csv');
-    recordAudit('Downloaded ' + csvName, data.scenario_id || 'Dataset');
-    renderAuditContents(auditCount, auditBody);
-  };
+  return {bar, approveBtn, dlBtn, statusCallout};
+}
 
-  if (data.regression_test) {
-    const regBtn = el(bar, 'button', 'Download regression test for this repository', 'btnghost');
-    regBtn.type = 'button';
-    regBtn.onclick = () => {
-      downloadFile('regression.py', data.regression_test, 'text/x-python');
-      recordAudit('Downloaded regression.py', data.scenario_id || 'Dataset');
-      renderAuditContents(auditCount, auditBody);
-    };
-  }
-
-  if (data.status !== 'VERIFIED') {
-    const attachBtn = el(bar, 'button', 'Attach reference ledger', 'btnghost');
-    attachBtn.type = 'button';
-    attachBtn.onclick = () => {
-      $('#uploadBox').open = true;
-      $('#uploadBox').scrollIntoView({behavior: 'smooth', block: 'center'});
-    };
-  }
-
+function renderTraceAndDataBoxes(stack, data) {
   const traceSummary = summarizeTrace(data);
   const traceStrip = el(stack, 'div', '', 'tracesummary');
   el(traceStrip, 'span', traceSummary.sourceText, 'badge');
@@ -541,12 +508,8 @@ function renderResults(data) {
   el(dataSum, 'span', 'Source schema & preview');
   el(dataSum, 'span', (data.profile ? data.profile.length : 0) + ' columns', 'muted');
   const dataBody = el(dataBox, 'div', '', 'tracebody');
-  if (data.profile && data.profile.length) {
-    buildTable(dataBody, ['Column', 'Type', 'Empty cells'], data.profile.map(c => [c.name, c.type, c.missing]));
-  }
-  if (data.issues && data.issues.length) {
-    buildTable(dataBody, ['Review finding', 'Evidence'], data.issues.map(i => [i.issue, i.evidence]));
-  }
+  if (data.profile && data.profile.length) buildTable(dataBody, ['Column', 'Type', 'Empty cells'], data.profile.map(c => [c.name, c.type, c.missing]));
+  if (data.issues && data.issues.length) buildTable(dataBody, ['Review finding', 'Evidence'], data.issues.map(i => [i.issue, i.evidence]));
   if (data.preview && data.preview.length && data.profile) {
     const cols = data.profile.map(c => c.name);
     buildTable(dataBody, cols, data.preview.map(r => cols.map(k => r[k] || '—')));
@@ -558,7 +521,36 @@ function renderResults(data) {
   const auditCount = el(auditSum, 'span', '', 'muted');
   const auditBody = el(auditBox, 'div', '', 'tracebody');
   renderAuditContents(auditCount, auditBody);
+  return {auditCount, auditBody};
+}
 
+function wireExportHandlers(data, counts, controls, audit) {
+  const {bar, approveBtn, dlBtn, statusCallout} = controls;
+  const {auditCount, auditBody} = audit;
+  dlBtn.onclick = () => {
+    if (!data.output || !data.output.length) return;
+    const csvName = exportCsvFilename(activeUploadName, data.scenario_id);
+    downloadFile(csvName, rowsToCsv(data.output), 'text/csv');
+    recordAudit('Downloaded ' + csvName, data.scenario_id || 'Dataset');
+    renderAuditContents(auditCount, auditBody);
+  };
+  if (data.regression_test) {
+    const regBtn = el(bar, 'button', 'Download regression test for this repository', 'btnghost');
+    regBtn.type = 'button';
+    regBtn.onclick = () => {
+      downloadFile('regression.py', data.regression_test, 'text/x-python');
+      recordAudit('Downloaded regression.py', data.scenario_id || 'Dataset');
+      renderAuditContents(auditCount, auditBody);
+    };
+  }
+  if (data.status !== 'VERIFIED') {
+    const attachBtn = el(bar, 'button', 'Attach reference ledger', 'btnghost');
+    attachBtn.type = 'button';
+    attachBtn.onclick = () => {
+      $('#uploadBox').open = true;
+      $('#uploadBox').scrollIntoView({behavior: 'smooth', block: 'center'});
+    };
+  }
   approveBtn.onclick = () => {
     approved = !approved;
     approveBtn.textContent = approved ? 'Revoke approval' : 'Approve export';
@@ -571,7 +563,22 @@ function renderResults(data) {
     renderAuditContents(auditCount, auditBody);
     announce(approved ? 'Export approved. Download repaired CSV is enabled.' : 'Export approval revoked.');
   };
+}
 
+function renderResults(data) {
+  stopTimer();
+  activeRun = data;
+  announce('Triage complete: ' + data.status);
+  const pane = $('#resultsPane');
+  pane.replaceChildren();
+  const stack = el(pane, 'div', '', 'stack');
+  const h2 = renderSummaryCard(stack, data);
+  const counts = summarizeCheckCounts(data);
+  renderKpiStrip(stack, data, counts);
+  renderChartAndChecks(stack, data, counts);
+  const controls = renderRepairCard(stack, data, counts);
+  const audit = renderTraceAndDataBoxes(stack, data);
+  wireExportHandlers(data, counts, controls, audit);
   h2.focus();
 }
 
