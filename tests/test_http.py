@@ -118,7 +118,18 @@ class ApiTests(unittest.TestCase):
         up = json.loads(body)
         self.assertEqual(up["status"], "NEEDS EVIDENCE")
         self.assertEqual(up["source"], "demo")
+        self.assertIn("contract", up)
+        self.assertEqual(len(up["checks_detail"]), 14)
         self.assertIn("TriageRegressionTest", up["regression_test"])
+
+        curr_payload = {
+            "source": {"name": "src.csv", "data": b64encode(b"transaction_id,amount,currency\nA1,100,USD\n").decode()},
+            "reference": {"name": "ref.csv", "data": b64encode(b"transaction_id,amount,currency\nA1,100,INR\n").decode()},
+        }
+        st_curr, _, body_curr = self.request("POST", "/api/investigate", curr_payload)
+        self.assertEqual(st_curr, 200)
+        self.assertEqual(json.loads(body_curr)["status"], "REJECTED")
+        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Fix duplicate rows", "mode": "demo", "locale": "bad"})[0], 400)
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     @patch("server.run_triage")

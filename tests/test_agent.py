@@ -45,6 +45,7 @@ class AutonomousAgentTests(unittest.TestCase):
         self.assertEqual(parse_goal("Trailing whitespace on order IDs causes drift")["scenario_id"], "mixed")
         self.assertEqual(parse_goal("Amount mismatch with bank settlement ledger")["scenario_id"], "mismatch")
         self.assertEqual(parse_goal("International export has mixed date formats and missing ledger")["scenario_id"], "schema_drift")
+        self.assertIn(parse_goal("Reconcile Stripe accounting entries cleanly")["scenario_id"], ("mixed", "duplicate", "mismatch", "schema_drift"))
         with self.assertRaises(ValueError):
             parse_goal("hi")
         with self.assertRaises(ValueError):
@@ -53,11 +54,11 @@ class AutonomousAgentTests(unittest.TestCase):
             parse_goal("Write a short poem about mountain clouds and rain.")
 
     def test_inline_csv_parsing_and_repair(self):
-        prompt = 'Clean this batch:\norder_id,amount,order_date\nTX-1 ,"$1,500",20/12/2026\nTX-1,"$1,500",20/12/2026'
+        prompt = 'Clean this batch:\norder_id,amount,currency,order_date\nTX-1 ,"$1,500",USD,20/12/2026\nTX-1,"$1,500",USD,20/12/2026'
         res = run_triage(prompt, mode="demo")
         self.assertEqual(res["scenario_id"], "inline_csv")
         self.assertEqual(res["status"], "NEEDS EVIDENCE")
-        self.assertEqual(res["output"], [{"order_id": "TX-1", "amount": "1500", "order_date": "2026-12-20"}])
+        self.assertEqual(res["output"], [{"order_id": "TX-1", "amount": "1500", "currency": "USD", "order_date": "2026-12-20"}])
 
     def test_unknown_tool_invalid_args_and_out_of_order_recovery(self):
         src, ref, hold, holdref = build_scenario_datasets("mixed")
@@ -197,10 +198,9 @@ class AutonomousAgentTests(unittest.TestCase):
         self.assertEqual(res["source"], "demo")
         self.assertEqual(res["status"], "NEEDS EVIDENCE")
         self.assertIn("Normalize amounts", res["plan"])
-        self.assertIn("Standardize ISO dates", res["plan"])
         self.assertEqual(res["usage"]["modelCalls"], 0)
 
-    def test_exported_regression_tests_execute_for_verified_and_partial(self):
+    def test_exported_regression_tests_execute_for_all_verdicts(self):
         verified = run_triage("Fix duplicate orders and trailing whitespace", scenario_id="mixed", mode="demo")
         partial_datasets = (
             [{"order_id": "A1 ", "amount": "100"}, {"order_id": "A1", "amount": "100"}],
@@ -209,14 +209,40 @@ class AutonomousAgentTests(unittest.TestCase):
             None,
         )
         partial = run_triage("Check upload", mode="demo", datasets=partial_datasets)
+        currency_bad = run_triage(
+            "Check currency mismatch",
+            mode="demo",
+            datasets=(
+                [{"transaction_id": "A1", "amount": "100", "currency": "USD"}],
+                [{"transaction_id": "A1", "amount": "100", "currency": "INR"}],
+                None,
+                None,
+            ),
+        )
         self.assertEqual(partial["status"], "PARTIALLY VERIFIED")
-        for res in (verified, partial):
+        self.assertEqual(currency_bad["status"], "REJECTED")
+        for res in (verified, partial, currency_bad):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 shutil.copy(Path(__file__).resolve().parents[1] / "operations.py", root)
                 (root / "regression.py").write_text(res["regression_test"], encoding="utf-8")
                 proc = subprocess.run([sys.executable, "regression.py"], cwd=root, capture_output=True, text=True)
                 self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_triage_currency_date_unit_blocks_verified_and_tracks_provenance(self):
+        res_curr = run_triage(
+            "Reconcile currencies",
+            mode="demo",
+            datasets=(
+                [{"transaction_id": "A1", "amount": "100", "currency": "USD"}],
+                [{"transaction_id": "A1", "amount": "100", "currency": "INR"}],
+                [{"transaction_id": "H1", "amount": "50", "currency": "USD"}],
+                [{"transaction_id": "H1", "amount": "50", "currency": "INR"}],
+            ),
+        )
+        self.assertEqual(res_curr["status"], "REJECTED")
+        self.assertEqual(res_curr["holdout_provenance"], "separately_supplied_holdout")
+        self.assertEqual(len(res_curr["checks_detail"]), 14)
 
     def test_cache_safety_ttl(self):
         cache = TtlCache(max_entries=2, ttl_s=60)

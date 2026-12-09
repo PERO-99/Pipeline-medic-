@@ -172,9 +172,12 @@ class Handler(BaseHTTPRequestHandler):
         if scenario_id is not None and scenario_id not in SCENARIOS:
             raise ValueError("Unknown built-in scenario.")
         goal = str(data.get("goal", ""))
+        locale = data.get("locale")
+        if locale is not None and locale not in ("dayfirst", "monthfirst"):
+            raise ValueError("Locale must be dayfirst or monthfirst.")
         parse_goal(goal, scenario_id=scenario_id)
         active_model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-        cache_key = f"triage|{active_model}|{scenario_id or ''}|{goal.strip().lower()}"
+        cache_key = f"triage|{active_model}|{scenario_id or ''}|{locale or ''}|{goal.strip().lower()}"
         rate_headers: dict[str, str] | None = None
         if mode == "live":
             cached = TRIAGE_CACHE.get(cache_key)
@@ -192,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
                     extra_headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
                 )
             rate_headers = {"X-RateLimit-Remaining": str(remaining)}
-        result = run_triage(goal, scenario_id=scenario_id, mode=mode)
+        result = run_triage(goal, scenario_id=scenario_id, mode=mode, locale=locale)
         result["request_id"] = req_id
         if mode == "live" and result.get("source") == "gemini":
             TRIAGE_CACHE.set(cache_key, result)
@@ -210,6 +213,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         try:
             mode = "live" if data.get("planner") == "gemini" else "demo"
+            locale = data.get("locale")
+            if locale is not None and locale not in ("dayfirst", "monthfirst"):
+                raise ValueError("Locale must be dayfirst or monthfirst.")
             datasets_raw = [ingest(data[k]) if data.get(k) else None for k in ("source", "reference", "holdout", "holdref")]
             if not datasets_raw[0]:
                 raise ValueError("Choose a source file.")
@@ -220,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
             rate_headers: dict[str, str] | None = None
             digest = hashlib.sha256(json.dumps(datasets, sort_keys=True).encode()).hexdigest()[:16]
             active_model = os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-            cache_key = f"upload|{active_model}|{digest}|{goal_text.lower()}"
+            cache_key = f"upload|{active_model}|{locale or ''}|{digest}|{goal_text.lower()}"
             if mode == "live":
                 cached = TRIAGE_CACHE.get(cache_key)
                 if cached:
@@ -237,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
                         extra_headers={"Retry-After": "60", "X-RateLimit-Remaining": "0"},
                     )
                 rate_headers = {"X-RateLimit-Remaining": str(remaining)}
-            result = run_triage(goal_text, mode=mode, datasets=datasets)
+            result = run_triage(goal_text, mode=mode, datasets=datasets, locale=locale)
             result["dataset_name"] = data["source"].get("name", "upload.csv")
             result["request_id"] = req_id
             if mode == "live" and result.get("source") == "gemini":

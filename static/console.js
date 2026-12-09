@@ -6,7 +6,7 @@ const SCENARIOS = {
   mismatch: 'Order TX-4103 amount disagrees with the bank settlement ledger. Try permitted repairs and check if the batch can be safely released.',
   schema_drift: 'An international vendor export has formatted currency amounts, mixed date formats, duplicates, and no independent ledger yet. Profile and clean safe formats while reporting missing evidence.'
 };
-const CSV_EXAMPLE = 'order_id,amount,order_date\nORD-101 ,"$1,250.00",20/12/2026\nORD-101,"$1,250.00",20/12/2026\nORD-102,"$2,400.00",2026-12-21';
+const CSV_EXAMPLE = 'order_id,amount,currency,order_date\nORD-101 ,"$1,250.00",USD,20/12/2026\nORD-101,"$1,250.00",USD,20/12/2026\nORD-102,"$2,400.00",USD,2026-12-21';
 const FILE_KEYS = {
   source: 'Source batch (CSV / XLSX)',
   reference: 'Reference ledger (optional)',
@@ -286,8 +286,8 @@ function renderResults(data) {
   el(k3, 'strong', passed + ' / ' + totalChecks);
 
   const k4 = el(kpis, 'div', '', 'kpi');
-  el(k4, 'span', 'Holdout batch');
-  el(k4, 'strong', data.holdout === null ? 'Unverified' : data.holdout ? 'Passed' : 'Failed');
+  el(k4, 'span', 'Separate holdout');
+  el(k4, 'strong', data.holdout === null ? 'Not supplied' : data.holdout ? 'Passed' : 'Failed');
 
   const grid = el(stack, 'div', '', 'grid2');
   const chartCard = el(grid, 'div', '', 'card');
@@ -302,12 +302,27 @@ function renderResults(data) {
   el(vHead, 'span', passed + ' of ' + totalChecks + ' passed');
   const meterFill = el(el(verCard, 'div', '', 'meter'), 'div');
   meterFill.style.width = Math.round((passed / Math.max(1, totalChecks)) * 100) + '%';
-  Object.entries(data.after).forEach(([label, ok]) => {
-    const row = el(verCard, 'div', '', 'chk');
-    el(row, 'span', label);
-    const needsRef = !data.has_reference && ['Reference coverage', 'Per-order reconciliation', 'Total reconciliation'].includes(label);
-    el(row, 'span', needsRef ? 'No reference' : ok ? '✓ Pass' : '× Fail', needsRef ? 'na' : ok ? 'pass' : 'fail');
-  });
+  if (Array.isArray(data.checks_detail) && data.checks_detail.length) {
+    data.checks_detail.forEach(item => {
+      const row = el(verCard, 'div', '', 'chk');
+      const left = el(row, 'span', item.name);
+      if (item.failure_reason && item.status !== 'NOT_APPLICABLE') {
+        left.title = item.failure_reason;
+      }
+      const st = item.status;
+      if (st === 'PASS') el(row, 'span', '✓ Pass', 'pass');
+      else if (st === 'FAIL') el(row, 'span', '× Fail', 'fail');
+      else if (st === 'NEEDS_EVIDENCE') el(row, 'span', 'Needs evidence', 'na');
+      else el(row, 'span', 'N/A', 'na');
+    });
+  } else {
+    Object.entries(data.after).forEach(([label, ok]) => {
+      const row = el(verCard, 'div', '', 'chk');
+      el(row, 'span', label);
+      const needsRef = !data.has_reference && ['Reference coverage', 'Per-order reconciliation', 'Total reconciliation'].includes(label);
+      el(row, 'span', needsRef ? 'No reference' : ok ? '✓ Pass' : '× Fail', needsRef ? 'na' : ok ? 'pass' : 'fail');
+    });
+  }
 
   const repCard = el(stack, 'div', '', 'card');
   const rHead = el(repCard, 'div', '', 'cardhead');
@@ -318,19 +333,25 @@ function renderResults(data) {
   if (data.status === 'VERIFIED') {
     statusCallout.className = 'callout ok';
     statusCallout.textContent = approved
-      ? 'Export approved for this session. Original rows stay unmodified.'
-      : 'All 6 primary checks and disjoint holdout passed. Approve export to download the repaired CSV.';
+      ? 'Export approved for this session copy. Original source data stays unmodified.'
+      : 'All ' + totalChecks + ' checks passed on this copy and separate holdout. Approve export to download the repaired CSV.';
   } else if (data.status === 'REJECTED') {
     statusCallout.className = 'callout bad';
-    statusCallout.textContent = 'Export locked: reconciliation against the reference or holdout ledger failed. Original data was preserved.';
+    statusCallout.textContent = 'Export locked: blocking currency, date, unit, or ledger invariant failed. Original data was preserved.';
   } else {
-    statusCallout.textContent = 'Export locked until a trusted reference ledger and disjoint holdout batch confirm all checks.';
+    statusCallout.textContent = 'Export locked until missing evidence (reference ledger, currency, unit, date locale, or schema confirmation) is supplied.';
   }
 
   if (data.changes && data.changes.length) {
-    buildTable(repCard, ['Row', 'Action', 'Before', 'After'], data.changes.map(c => {
-      const k = c.after ? Object.keys(c.before).find(x => c.before[x] !== c.after[x]) : Object.keys(c.before)[0];
-      return [c.row, c.action || (c.after ? 'Normalize cell' : 'Remove duplicate'), JSON.stringify(c.before[k]), c.after ? JSON.stringify(c.after[k]) : 'Removed'];
+    buildTable(repCard, ['Row', 'Record', 'Action', 'Details'], data.changes.map(c => {
+      if (!c.after) {
+        return [c.row, c.record_id || Object.values(c.before)[0], c.action || 'Remove duplicate', c.reason || 'Removed exact duplicate'];
+      }
+      const changed = (c.changed_fields && c.changed_fields.length)
+        ? c.changed_fields
+        : Object.keys(c.before).filter(x => c.before[x] !== c.after[x]);
+      const diffText = changed.map(k => k + ': ' + JSON.stringify(c.before[k]) + ' → ' + JSON.stringify(c.after[k])).join('; ');
+      return [c.row, c.record_id || Object.values(c.before)[0], c.action || 'Normalize copy', diffText || c.reason || 'Updated copy'];
     }));
   }
 
@@ -388,8 +409,10 @@ function renderResults(data) {
   const auditBtn = el(traceBody, 'button', 'Download audit report (JSON)', 'btnghost');
   auditBtn.type = 'button';
   auditBtn.onclick = () => downloadFile('pipeline-audit.json', JSON.stringify({
-    status: data.status, source: data.source, model: data.model, plan: data.plan,
-    before: data.before, after: data.after, holdout: data.holdout, trace: data.trace
+    status: data.status, source: data.source, model: data.model, contract: data.contract, plan: data.plan,
+    checks_detail: data.checks_detail, issues: data.issues, changes: data.changes,
+    before: data.before, after: data.after, holdout: data.holdout,
+    holdout_provenance: data.holdout_provenance, trace: data.trace
   }, null, 2), 'application/json');
 
   const dataBox = el(stack, 'details', '', 'tracebox');
@@ -421,8 +444,8 @@ function renderResults(data) {
     approveBtn.className = approved ? 'btnghost' : 'btnprimary';
     dlBtn.disabled = !approved || !activeRun || !activeRun.output || !activeRun.output.length;
     statusCallout.textContent = approved
-      ? 'Export approved for this session. Original rows stay unmodified.'
-      : 'All 6 primary checks and disjoint holdout passed. Approve export to download the repaired CSV.';
+      ? 'Export approved for this session copy. Original source data stays unmodified.'
+      : 'All ' + totalChecks + ' checks passed on this copy and separate holdout. Approve export to download the repaired CSV.';
     recordAudit(approved ? 'Export approved' : 'Approval revoked', activeRun.scenario_id || 'Dataset');
     renderAuditContents(auditCount, auditBody);
     announce(approved ? 'Export approved. Download repaired CSV is enabled.' : 'Export approval revoked.');
@@ -465,7 +488,7 @@ async function runUploadedFiles(mode) {
   if (id === serial) {
     approved = false;
     activeUploadName = payload.source.name;
-    recordAudit('Uploaded & verified · ' + result.status + ' (' + result.source + ')', payload.source.name);
+    recordAudit('Uploaded · ' + result.status + ' (' + result.source + ')', payload.source.name);
     renderResults(result);
   }
 }
@@ -525,7 +548,7 @@ async function loadMethodology() {
     'Plan & Select: Gemini function calling (max 6 turns, 12s timeout) chooses tools from an allowlist.',
     'Execute on Copy: repairs run only on an isolated copy (Trim identifier, Normalize amounts, Standardize ISO dates, Remove exact duplicates).',
     'Adapt & Recover: primary model failure retries on fallback model, then falls back deterministically.',
-    'Verify Independently: 6 ledger checks + disjoint holdout check decide VERIFIED, REJECTED, or NEEDS EVIDENCE.'
+    'Verify Independently: 14 primary & separate-holdout invariants (currency, unit, date, ID, amount, duplicates) decide VERIFIED, REJECTED, or NEEDS EVIDENCE.'
   ].forEach(t => el(ul1, 'li', t));
 
   const sec = el(root, 'div', '', 'card');

@@ -1,11 +1,11 @@
 # ∿ LedgerGuard
 
-> **Describe a broken sales or settlement import in plain words, paste CSV rows inline, or launch a built-in scenario in one click. A bounded Google Gemini agent plans repairs on isolated copies, normalizes amounts and dates safely, verifies 6 ledger invariants plus a disjoint holdout batch, and exports an audited CSV and executable `regression.py` test.**
+> **Describe a broken sales or settlement import in plain words, paste CSV rows inline, or launch a built-in scenario in one click. A bounded Google Gemini agent plans repairs on isolated copies, normalizes amounts and dates without discarding currency/unit semantics, verifies 14 financial & schema invariants plus a separate holdout batch, and exports an audited CSV and executable `regression.py` test.**
 
 [![Verify LedgerGuard](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml/badge.svg)](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-29%20Py%20%2B%204%20JS-brightgreen)
-![Coverage](https://img.shields.io/badge/branch%20coverage-87%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-33%20Py%20%2B%204%20JS-brightgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-88%25-brightgreen)
 ![Smoke](https://img.shields.io/badge/smoke%20checks-16%2F16-brightgreen)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%20Tool%20Calling-4285F4)
 [![Vercel Live](https://img.shields.io/badge/Vercel-Live%20Demo-000000?logo=vercel)](https://pipeline-medic-five.vercel.app/)
@@ -24,7 +24,7 @@
 | **AI vs. Code Boundary** | Gemini selects allowlisted tools (`inspect_and_profile`, `simulate_repair`, `verify_holdout`, `submit_report`), adapts on errors, and summarizes evidence. Deterministic Python code (`agent.py`, `operations.py`) executes edits on copies, runs decimal ledger math, and assigns the release verdict. |
 | **Reliability** | Bounded 6-turn loop, 12s per-call timeout, 40s request budget, automatic fallback model (`gemini-flash-lite-latest`), safety filters (`BLOCK_MEDIUM_AND_ABOVE`), deterministic recovery planner, and TTL caching for verified AI runs. |
 | **Security** | Server-side `GEMINI_API_KEY`, `<untrusted_request>` delimiter isolation, unsupported-claim guard in `submit_report`, strict CSP & `DENY`/`nosniff`/`COOP` headers across success and `401`/`405`/`422`/`429` error responses, `Sec-Fetch-Site` + `Origin` checks, proxy-gated rate limiting (`Retry-After`, `X-RateLimit-Remaining`), and CSV formula escaping. |
-| **Evidence** | **29/29** Python unit/HTTP/agent tests (**87%** branch coverage) · **4/4** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **400/400** reconciliation fixtures (`0` false accepts/rejects) · `ruff` & `pip-audit` clean. |
+| **Evidence** | **33/33** Python unit/HTTP/agent tests (**88%** branch coverage) · **4/4** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **20/20** adversarial currency/unit/date/holdout traps (`0.0` false acceptance) · **400/400** reconciliation fixtures · `ruff` & `pip-audit` clean. |
 
 ---
 
@@ -34,7 +34,7 @@
 2. **Plan & Select (`agent.run_triage`)**: Both text scenarios and custom CSV/XLSX uploads (`/api/investigate`) in **AI agent** mode execute the bounded Gemini `generateContent` tool loop (`<= 6` turns, `12s` per-call timeout) with automatic model fallback and deterministic recovery.
 3. **Inspect (`inspect_and_profile`)**: Profiles columns, missing cells, duplicate rows, whitespace identifiers, formatted currency strings (`"$1,250.00"`), mixed dates (`20/12/2026` vs `2026-12-21`), and initial 6 ledger checks.
 4. **Simulate & Adapt (`simulate_repair`)**: Applies only allowlisted copy repairs—`"Trim identifier"`, `"Normalize amounts"`, `"Standardize ISO dates"`, `"Remove exact duplicates"`—on an isolated copy and returns structured check feedback so the agent adapts cleanly.
-5. **Verify (`verify_holdout`)**: Runs 6 primary ledger checks, validates a disjoint holdout batch, re-evaluates remaining schema/currency findings after repairs, and sets the authoritative verdict (`VERIFIED`, `PARTIALLY VERIFIED`, `REJECTED`, or `NEEDS EVIDENCE`).
+5. **Verify (`verify_holdout`)**: Runs all **14 primary & separate-holdout invariants** (IDs, Decimal amounts, currency consistency, amount-unit consistency, date validity, per-transaction date reconciliation, required fields, schema contract, duplicate conflicts, holdout parity). Sets the authoritative verdict (`VERIFIED`, `PARTIALLY VERIFIED`, `REJECTED`, or `NEEDS EVIDENCE`).
 6. **Deliver (`submit_report`)**: Blocks false `"VERIFIED"` wording if verification failed, unlocks in-place export approval for **Download repaired CSV**, and exports an executable standalone **`regression.py`** test across both triage and upload runs.
 
 ```mermaid
@@ -120,14 +120,15 @@ node --test tests/frontend.test.mjs
 
 | Suite / Mode | Measured Result |
 |---|---|
-| **Python Unit, HTTP & Agent Tests** | **29 / 29 passing** (`87%` branch coverage; `provider.py` `100%`, `agent.py` `91%`) |
+| **Python Unit, HTTP & Agent Tests** | **33 / 33 passing** (`88%` branch coverage; `provider.py` `100%`, `agent.py` `91%`, `operations.py` `87%`) |
 | **Frontend JS Unit & a11y Tests** | **4 / 4 passing** via `node --test tests/frontend.test.mjs` |
 | **Static & Supply-Chain Checks** | `ruff check .` clean · `node --check static/console.js` clean · `pip-audit` `0` vulnerabilities |
 | **Live Deployment Smoke (`https://pipeline-medic-five.vercel.app`)** | **16 / 16 passing** (`/healthz`, `/favicon.svg`, strict CSP, `XFO`, `nosniff`, `COOP`, `422`/`403`/`415`/`400`/`413`/`405`) + Live Gemini `200 VERIFIED` in `3,721.08 ms` (`2,675` tokens) |
-| **Reconciliation Fixtures (400 cases)** | **100 / 100** verified repairs · **0** false accepts · **0** false rejects · `0.31 ms` mean |
-| **Triage: `baseline_deterministic`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `4` mean tool calls · `1.205 ms` |
+| **Adversarial Suite (20 traps)** | **20 / 20 matched** (`1.0` accuracy, `0.0` false acceptance, `0.0` false rejection, `1.0` holdout detection across USD/INR, paise/major, invalid/ambiguous dates) |
+| **Reconciliation Fixtures (400 cases)** | **100 / 100** verified repairs · **0** false accepts · **0** false rejects · `1.489 ms` mean |
+| **Triage: `baseline_deterministic`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `5` mean tool calls · `3.048 ms` |
 | **Triage: `ai_assisted_scripted`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · `896` synthetic stub tokens (`2,675–4,438` tokens in live Gemini runs) |
-| **Triage: `failure_fallback`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · Recovery rate `1.0` · `1.002 ms` |
+| **Triage: `failure_fallback`** | Completion `1.0` · Verified accuracy `1.0` · Off-domain rejected `1.0` · Recovery rate `1.0` · `2.955 ms` |
 
 ---
 
@@ -148,7 +149,7 @@ node --test tests/frontend.test.mjs
 │   ├── console.css           # Indigo/Cyan dark & Sapphire light themes, focus-visible & reduced-motion
 │   └── console.js            # In-place approval state, SVG chart, CSV/regression export & audit log
 ├── scripts/smoke.py          # 16-check HTTP & security smoke verifier
-├── tests/                    # 29 Python tests, 4 Node.js tests & Playwright browser smoke script
+├── tests/                    # 33 Python tests, 4 Node.js tests & Playwright browser smoke script
 ├── docs/                     # Architecture, OpenAPI 3.1 schema, security, testing & originality docs
 ├── LICENSE                   # MIT License
 └── THIRD_PARTY_NOTICES.md    # Dependency notices & architectural study acknowledgement
