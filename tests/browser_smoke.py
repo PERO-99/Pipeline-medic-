@@ -1,4 +1,3 @@
-"""Optional browser check: pip install playwright; playwright install chromium."""
 import os
 from playwright.sync_api import sync_playwright
 
@@ -7,7 +6,7 @@ with sync_playwright() as pw:
                                  args=["--no-sandbox"])
     for width in [390, 1280]:
         page = browser.new_page(viewport={"width": width, "height": 900})
-        page.goto(os.getenv("BASE_URL", "http://localhost:8000"))
+        page.goto(os.getenv("BASE_URL", "http://127.0.0.1:8000"))
         page.get_by_role("heading", name="Triage agent").wait_for()
         page.get_by_role("button", name="Run autonomous agent").click()
         page.locator("#resultHeading").wait_for()

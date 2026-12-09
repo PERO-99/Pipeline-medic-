@@ -1,6 +1,15 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 from agent import (
+    FUNCTION_DECLARATIONS,
+    SYSTEM_INSTRUCTION,
     AgentState,
     TtlCache,
     build_scenario_datasets,
@@ -8,6 +17,7 @@ from agent import (
     parse_goal,
     run_triage,
 )
+from provider import GeminiToolClient
 
 
 class ScriptedClient:
@@ -171,12 +181,6 @@ class AutonomousAgentTests(unittest.TestCase):
         self.assertEqual(res["usage"]["modelCalls"], 0)
 
     def test_exported_regression_test_passes(self):
-        import shutil
-        import subprocess
-        import sys
-        import tempfile
-        from pathlib import Path
-
         res = run_triage("Fix duplicate orders and trailing whitespace", scenario_id="mixed", mode="demo")
         self.assertIn("TriageRegressionTest", res["regression_test"])
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,3 +201,17 @@ class AutonomousAgentTests(unittest.TestCase):
         short_cache.set("t", {"val": 9})
         time.sleep(0.03)
         self.assertIsNone(short_cache.get("t"))
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-only"})
+    @patch("urllib.request.urlopen")
+    def test_provider_client_sends_safety_settings_and_timeout(self, open_url):
+        reply = MagicMock()
+        reply.read.return_value = json.dumps(fc_response("inspect_and_profile", {})).encode()
+        open_url.return_value.__enter__.return_value = reply
+        client = GeminiToolClient(SYSTEM_INSTRUCTION, FUNCTION_DECLARATIONS)
+        res = client.generate("gemini-3.5-flash-lite", [{"role": "user", "parts": [{"text": "check"}]}], timeout_s=9.5)
+        self.assertIn("candidates", res)
+        req = open_url.call_args.args[0]
+        sent = json.loads(req.data.decode())
+        self.assertEqual(len(sent["safetySettings"]), 4)
+        self.assertEqual(open_url.call_args.kwargs["timeout"], 9.5)

@@ -48,6 +48,7 @@
       </div>
     </aside>
     <main id="main" class="main">
+      <div id="liveStatus" class="sr" role="status" aria-live="polite"></div>
       <div id="viewTriage" class="view">
         <header class="pagehead">
           <span class="kicker"><i aria-hidden="true"></i> AUTONOMOUS SYSTEMS · ZERO-UPLOAD DEMO READY</span>
@@ -118,7 +119,7 @@
               <p id="modeNote" class="formnote">Demo fixtures run through the exact same verification tools with zero API calls.</p>
             </div>
           </form>
-          <section id="resultsPane" class="results" aria-live="polite"></section>
+          <section id="resultsPane" class="results" aria-label="Triage output"></section>
         </div>
       </div>
       <div id="viewMethodology" class="view" hidden>

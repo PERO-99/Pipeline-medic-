@@ -1,8 +1,12 @@
 import json
+import re
 import threading
 import unittest
+from base64 import b64encode
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler
 from unittest.mock import patch
+from api.index import handler as vercel_handler
 from server import Handler, ThreadingHTTPServer
 
 
@@ -24,99 +28,92 @@ class ApiTests(unittest.TestCase):
 
     def request(self, method, path, data=None, **headers):
         conn = HTTPConnection("127.0.0.1", self.host.server_port)
-        conn.request(method, path, json.dumps(data) if data is not None else None,
-                     {"Content-Type": "application/json", **headers})
+        body = data if isinstance(data, str) else (json.dumps(data) if data is not None else None)
+        conn.request(method, path, body, {"Content-Type": "application/json", **headers})
         response = conn.getresponse()
-        status, body = response.status, response.read()
+        status, resp_headers, resp_body = response.status, dict(response.getheaders()), response.read()
         conn.close()
-        return status, body
+        return status, resp_headers, resp_body
 
     def test_assets_and_public_routes(self):
-        for path in ("/", "/healthz", "/lab", "/diagnostics", "/console.css", "/console.js", "/lab.css", "/lab.js",
-                     "/style.css", "/app.js", "/api/cases", "/api/scenarios", "/api/benchmark", "/?v=1"):
+        for path in ("/", "/healthz", "/console.css", "/console.js", "/api/scenarios", "/api/benchmark", "/api/demo/mixed", "/?v=1"):
             self.assertEqual(self.request("GET", path)[0], 200)
         self.assertEqual(self.request("GET", "/favicon.ico")[0], 204)
-        self.assertEqual(self.request("GET", "/.env")[0], 404)
+        for blocked in ("/.env", "/lab", "/diagnostics", "/api/cases"):
+            self.assertEqual(self.request("GET", blocked)[0], 404)
 
-    def test_vercel_entrypoint_and_security_headers(self):
-        from http.server import BaseHTTPRequestHandler
-        from api.index import handler as vercel_handler
-
+    def test_security_headers_and_accessibility_markup(self):
         self.assertTrue(issubclass(vercel_handler, BaseHTTPRequestHandler))
-        conn = HTTPConnection("127.0.0.1", self.host.server_port)
-        conn.request("GET", "/")
-        resp = conn.getresponse()
-        resp.read()
-        conn.close()
-        self.assertEqual(resp.getheader("X-Frame-Options"), "DENY")
-        self.assertEqual(resp.getheader("Cross-Origin-Opener-Policy"), "same-origin")
-        self.assertIn("form-action 'self'", resp.getheader("Content-Security-Policy"))
-
-    def test_demo(self):
-        status, body = self.request("POST", "/api/run", {"case":"channel","seed":42,"mode":"demo"})
+        status, headers, raw_html = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["status"], "Verified repair")
+        low = {k.lower(): v for k, v in headers.items()}
+        self.assertEqual(low.get("x-frame-options"), "DENY")
+        self.assertEqual(low.get("x-content-type-options"), "nosniff")
+        self.assertEqual(low.get("cross-origin-opener-policy"), "same-origin")
+        self.assertIn("form-action 'self'", low.get("content-security-policy", ""))
+        html = raw_html.decode("utf-8")
+        self.assertIn('<html lang="en">', html)
+        self.assertIn('href="#main"', html)
+        self.assertIn('<main id="main"', html)
+        self.assertIn('aria-live="polite"', html)
+        ids = re.findall(r'id="([^"]+)"', html)
+        self.assertEqual(len(ids), len(set(ids)))
 
-    def test_invalid_requests(self):
-        for data in ({}, {"seed":True,"case":"channel","mode":"demo"}, [], {"x":"x"*3000}):
-            self.assertIn(self.request("POST", "/api/run", data)[0], (400,413))
-        self.assertEqual(self.request("POST", "/api/run", {}, Origin="https://other.example")[0],403)
-
-    @patch.dict("os.environ", {"GEMINI_API_KEY":""})
-    def test_live_missing_key(self):
-        self.assertEqual(self.request("POST","/api/run", {"seed":1,"case":"units","mode":"live"})[0],503)
-
-    def test_search_api(self):
-        request = {"base":[],"candidate":[{"require":"channel"}],"contract":"ids","seed":12,"mode":"local"}
-        status, body = self.request("POST","/api/search",request)
-        self.assertEqual(status,200)
-        self.assertTrue(json.loads(body)["found"])
-        self.assertEqual(self.request("POST","/api/search",dict(request,candidate=[{"execute":"bad"}]))[0],400)
-
-    @patch.dict("os.environ", {"GEMINI_API_KEY":"test-only"})
-    @patch("server.suggest_rows",return_value=[{"order_id":"X","channel":"","customer":"Z","amount":1}])
-    def test_live_suggestion_is_replayed(self, provider):
-        status, body = self.request("POST","/api/search",{"base":[],"candidate":[{"require":"channel"}],
-                                   "contract":"ids","seed":7,"mode":"live"})
-        self.assertEqual(status,200)
-        result = json.loads(body)
-        self.assertEqual(result["rows"][0]["order_id"],"X")
-        self.assertEqual(result["attempts"],1)
-        provider.assert_called_once()
-
-    def test_uploaded_investigation_and_dashboard(self):
-        from base64 import b64encode
-        payload = {"source":{"name":"raw.csv","data":b64encode(b"id,amount\na,100\n").decode()}}
-        status, body = self.request("POST","/api/investigate",payload)
-        self.assertEqual(status,200)
-        self.assertEqual(json.loads(body)["status"],"NEEDS EVIDENCE")
-        self.assertEqual(self.request("GET","/api/demo/mixed")[0],200)
-        self.assertIn(b"LedgerGuard", self.request("GET", "/")[1])
-        self.assertEqual(self.request("GET","/lab")[0],200)
-
-    @patch.dict("os.environ", {"MEDIC_USERS_JSON":'{"analyst":"unit-only"}'})
-    def test_private_workspace_auth(self):
-        from base64 import b64encode
-        self.assertEqual(self.request("GET","/")[0],401)
-        header="Basic "+b64encode(b"analyst:unit-only").decode()
-        self.assertEqual(self.request("GET","/",Authorization=header)[0],200)
-
-    def test_triage_demo_validation_and_cache(self):
-        status, body = self.request("POST", "/api/triage", {"goal": "Fix duplicate orders and trailing whitespace", "mode": "demo"})
-        self.assertEqual(status, 200)
-        data = json.loads(body)
-        self.assertEqual(data["source"], "demo")
-        self.assertEqual(data["status"], "VERIFIED")
+    def test_method_not_allowed_and_invalid_requests(self):
+        self.assertEqual(self.request("PUT", "/api/triage", {})[0], 405)
+        self.assertEqual(self.request("DELETE", "/api/triage", {})[0], 405)
+        self.assertEqual(self.request("POST", "/api/unknown", {})[0], 404)
+        self.assertEqual(self.request("POST", "/api/triage", {}, Origin="https://other.example")[0], 403)
+        self.assertEqual(self.request("POST", "/api/triage", "x", **{"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.request("POST", "/api/triage", "{oops")[0], 400)
         self.assertEqual(self.request("POST", "/api/triage", {"goal": "x", "mode": "demo"})[0], 400)
         self.assertEqual(self.request("POST", "/api/triage", {"goal": "x" * 5000, "mode": "demo"})[0], 413)
 
+    def test_triage_demo_and_upload_investigation(self):
+        status, headers, body = self.request("POST", "/api/triage", {"goal": "Fix duplicate orders and trailing whitespace", "mode": "demo"})
+        self.assertEqual(status, 200)
+        self.assertTrue(any(k.lower() == "x-request-id" for k in headers))
+        data = json.loads(body)
+        self.assertEqual(data["source"], "demo")
+        self.assertEqual(data["status"], "VERIFIED")
+        self.assertIn("TriageRegressionTest", data["regression_test"])
+
+        payload = {"source": {"name": "raw.csv", "data": b64encode(b"id,amount\na,100\n").decode()}}
+        status, _, body = self.request("POST", "/api/investigate", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "NEEDS EVIDENCE")
+
     @patch.dict("os.environ", {"GEMINI_API_KEY": ""})
-    def test_triage_live_missing_key_and_rate_limit(self):
+    def test_live_missing_key_returns_503_before_rate_limit(self):
         import server
+
         server.BUDGET.clear()
-        status, _ = self.request("POST", "/api/triage", {"goal": "Fix duplicate orders", "mode": "live"})
-        self.assertEqual(status, 503)
-        for _ in range(5):
-            self.request("POST", "/api/triage", {"goal": "Fix duplicate orders", "mode": "live"})
-        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Fix duplicate orders", "mode": "live"})[0], 429)
+        for _ in range(8):
+            status, _, _ = self.request("POST", "/api/triage", {"goal": "Fix duplicate orders", "mode": "live"})
+            self.assertEqual(status, 503)
         server.BUDGET.clear()
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    @patch("server.run_triage")
+    def test_live_rate_limit_and_cache(self, mock_triage):
+        import server
+
+        server.BUDGET.clear()
+        server.TRIAGE_CACHE._items.clear()
+        mock_triage.return_value = {"status": "VERIFIED", "source": "gemini", "trace": []}
+        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Check duplicate rows", "mode": "live"})[0], 200)
+        status, _, body = self.request("POST", "/api/triage", {"goal": "Check duplicate rows", "mode": "live"})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["cached"])
+        mock_triage.assert_called_once()
+        for i in range(5):
+            self.request("POST", "/api/triage", {"goal": f"Unique prompt {i}", "mode": "live"})
+        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Unique prompt overflow", "mode": "live"})[0], 429)
+        server.BUDGET.clear()
+        server.TRIAGE_CACHE._items.clear()
+
+    @patch.dict("os.environ", {"MEDIC_USERS_JSON": '{"analyst":"unit-only"}'})
+    def test_private_workspace_auth(self):
+        self.assertEqual(self.request("GET", "/")[0], 401)
+        header = "Basic " + b64encode(b"analyst:unit-only").decode()
+        self.assertEqual(self.request("GET", "/", Authorization=header)[0], 200)

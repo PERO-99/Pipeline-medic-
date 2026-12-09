@@ -18,6 +18,10 @@ let timerId = null;
 let serial = 0;
 const sessionLog = [];
 
+function announce(msg) {
+  $('#liveStatus').textContent = msg;
+}
+
 function recordAudit(eventText, datasetLabel) {
   sessionLog.unshift({time: new Date().toLocaleTimeString(), dataset: datasetLabel || 'Session', event: eventText});
   sessionLog.splice(60);
@@ -91,6 +95,7 @@ function showEmpty() {
 
 function showRunning(mode, hasFiles) {
   stopTimer();
+  announce(mode === 'live' ? 'Running AI triage agent.' : 'Running deterministic triage tools.');
   const pane = $('#resultsPane');
   pane.replaceChildren();
   const card = el(pane, 'div', '', 'card');
@@ -129,6 +134,7 @@ function showRunning(mode, hasFiles) {
 
 function showError(msg, canSuggestDemo) {
   stopTimer();
+  announce('Could not complete triage: ' + msg);
   const pane = $('#resultsPane');
   pane.replaceChildren();
   const alert = el(pane, 'div', '', 'alert');
@@ -213,6 +219,7 @@ function downloadFile(name, content, mime) {
 function renderResults(data) {
   stopTimer();
   activeRun = data;
+  announce('Triage complete: ' + data.status);
   const pane = $('#resultsPane');
   pane.replaceChildren();
   const stack = el(pane, 'div', '', 'stack');
@@ -307,7 +314,7 @@ function renderResults(data) {
   dlBtn.onclick = () => {
     if (!data.output || !data.output.length) return;
     const keys = Object.keys(data.output[0]);
-    const esc = v => '"' + (/^[\s]*[=+@\-]/.test(v) && !/^[-+]?\d+(\.\d+)?$/.test(v) ? "'" : '') + String(v).replaceAll('"', '""') + '"';
+    const esc = v => '"' + (/^[\s]*[=+@\-\t\r]/.test(v) && !/^[-+]?\d+(\.\d+)?$/.test(v) ? "'" : '') + String(v).replaceAll('"', '""') + '"';
     const csv = [keys, ...data.output.map(r => keys.map(k => r[k]))].map(r => r.map(esc).join(',')).join('\r\n');
     downloadFile('repaired.csv', csv, 'text/csv');
     recordAudit('Downloaded repaired.csv', data.scenario_id || 'Dataset');
@@ -486,7 +493,7 @@ async function loadMethodology() {
     'Zero client-side secrets: GEMINI_API_KEY stays strictly on the server.',
     'Unsupported-claim guard: submit_report rejects VERIFIED wording if deterministic verification failed.',
     'Upload hardening: 512 KiB max, 2,000 rows, XML entity/DOCTYPE rejection for XLSX files.',
-    'Transport & browser security: CSP default-src \'self\', same-origin POST check, rate limits, and CSV formula escaping.'
+    'Transport & browser security: strict CSP, X-Frame-Options DENY, COOP, rate limits, and CSV formula escaping.'
   ].forEach(t => el(ul2, 'li', t));
 
   const benchCard = el(root, 'div', '', 'card full');
@@ -495,7 +502,7 @@ async function loadMethodology() {
     const resp = await fetch('/api/benchmark');
     if (!resp.ok) throw Error();
     const b = await resp.json();
-    el(benchCard, 'p', 'Measured locally across ' + b.fixture_cases + ' reconciliation fixtures, ' + b.original_cases + ' classic cases, and 3 triage execution modes:', 'muted');
+    el(benchCard, 'p', 'Measured locally across ' + b.fixture_cases + ' reconciliation fixtures and 3 triage execution modes:', 'muted');
     if (b.triage_modes) {
       buildTable(benchCard, ['Mode', 'Completion', 'Verified accuracy', 'False success', 'Mean tool calls', 'Latency (ms)', 'Tokens'],
         b.triage_modes.map(m => [m.mode, m.task_completion_rate, m.verified_accuracy, m.false_success_rate, m.mean_tool_calls, m.mean_latency_ms, m.total_tokens]));

@@ -1,4 +1,3 @@
-"""Vercel Python serverless entrypoint delegating all routes to server.Handler."""
 import sys
 from pathlib import Path
 

@@ -5,10 +5,7 @@
   "false_accepts": 0,
   "negative_controls": 300,
   "false_rejects": 0,
-  "mean_analysis_ms": 0.497,
-  "original_cases": 400,
-  "original_expected_outcomes": 400,
-  "original_duration_ms": 225.53,
+  "mean_analysis_ms": 0.637,
   "triage_modes": [
     {
       "mode": "baseline_deterministic",
@@ -17,7 +14,7 @@
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
       "mean_tool_calls": 4.5,
-      "mean_latency_ms": 2.915,
+      "mean_latency_ms": 2.89,
       "total_tokens": 0,
       "recovery_rate": null
     },
@@ -28,7 +25,7 @@
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
       "mean_tool_calls": 4,
-      "mean_latency_ms": 1.468,
+      "mean_latency_ms": 2.652,
       "total_tokens": 896,
       "recovery_rate": null
     },
@@ -39,10 +36,10 @@
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
       "mean_tool_calls": 6.5,
-      "mean_latency_ms": 1.887,
+      "mean_latency_ms": 3.17,
       "total_tokens": 0,
       "recovery_rate": 1.0
     }
   ],
-  "total_duration_ms": 458.8
+  "total_duration_ms": 302.73
 }

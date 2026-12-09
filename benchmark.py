@@ -1,15 +1,11 @@
-"""Measure deterministic baseline, scripted AI-assisted mode, and fallback recovery."""
 import json
 from statistics import mean
 from time import perf_counter
 from agent import SCENARIOS, run_triage
-from engine import CASES, diagnose, local_advisor
 from operations import investigate
 
 
 class EvalModelClient:
-    """Scripted model client simulating multi-turn tool orchestration and failure recovery."""
-
     def __init__(self, fail=False):
         self.fail = fail
 
@@ -86,12 +82,6 @@ def benchmark():
             result = investigate(source, ref if label != "missing_reference" else None, hold, holdref)
             results.append((label, result["status"], result["elapsed"]))
 
-    classic_start = perf_counter()
-    classic_correct = sum(
-        diagnose(c, s, local_advisor)["status"] == ("Needs evidence" if c == "ambiguous" else "Verified repair")
-        for s in range(1, 101)
-        for c in CASES
-    )
     return {
         "fixture_cases": len(results),
         "correctly_verified_repairs": sum(a == "repair" and b == "VERIFIED" for a, b, _ in results),
@@ -100,9 +90,6 @@ def benchmark():
         "negative_controls": 300,
         "false_rejects": sum(a == "repair" and b != "VERIFIED" for a, b, _ in results),
         "mean_analysis_ms": round(mean(t for _, _, t in results), 3),
-        "original_cases": 400,
-        "original_expected_outcomes": classic_correct,
-        "original_duration_ms": round((perf_counter() - classic_start) * 1000, 2),
         "triage_modes": [
             run_mode_eval("baseline_deterministic"),
             run_mode_eval("ai_assisted_scripted", client=EvalModelClient(fail=False)),

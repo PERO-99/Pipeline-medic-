@@ -1,4 +1,3 @@
-"""End-to-end deployment smoke test against localhost, Docker, or Vercel."""
 import json
 import sys
 import urllib.error
@@ -38,6 +37,7 @@ def main():
     check("Strict CSP header present", "default-src 'self'" in csp and "unsafe-inline" not in csp)
     check("X-Frame-Options is DENY", hdrs_low.get("x-frame-options") == "DENY")
     check("X-Content-Type-Options is nosniff", hdrs_low.get("x-content-type-options") == "nosniff")
+    check("Cross-Origin-Opener-Policy is same-origin", hdrs_low.get("cross-origin-opener-policy") == "same-origin")
 
     st, hdrs, body = request(
         f"{base}/api/triage",
@@ -61,6 +61,9 @@ def main():
 
     st, _, _ = request(f"{base}/api/triage", method="POST", data={"goal": "x" * 5000, "mode": "demo"}, headers={"Origin": origin})
     check("Oversized body rejected (413)", st == 413, f"status {st}")
+
+    st, _, _ = request(f"{base}/api/triage", method="PUT", data={})
+    check("Unsupported PUT rejected (405)", st == 405, f"status {st}")
 
     print(f"\n{failures} check(s) failed" if failures else "\nAll smoke checks passed")
     sys.exit(1 if failures else 0)
