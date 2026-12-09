@@ -276,3 +276,37 @@ class AutonomousAgentTests(unittest.TestCase):
             client.generate("bad model!", [])
         with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False), self.assertRaises(RuntimeError):
             client.generate("gemini-3.5-flash-lite", [])
+
+    def test_agent_error_edges_and_report_branches(self):
+        from agent import AgentState, build_scenario_datasets, deterministic_report, execute_tool
+
+        with self.assertRaises(ValueError):
+            parse_goal("Fix orders", scenario_id="unknown")
+        with self.assertRaises(ValueError):
+            parse_goal("hi")
+        with self.assertRaises(ValueError):
+            build_scenario_datasets("unknown")
+
+        no_csv = run_triage("Check duplicate CSV rows\na,b\n1", mode="demo")
+        self.assertIn(no_csv["status"], ("VERIFIED", "REJECTED", "NEEDS EVIDENCE"))
+
+        partial_state = AgentState([{"order_id": "A1", "amount": "100", "currency": "USD"}], [{"order_id": "A1", "amount": "100", "currency": "USD"}])
+        partial_state.verified_status = "PARTIALLY VERIFIED"
+        self.assertIn("holdout", deterministic_report(partial_state)["headline"].lower())
+
+        neg_ok, _ = execute_tool(
+            "submit_report",
+            {"headline": "Not verified: missing currency", "summary": "Blocked verification safely.", "next_actions": ["Attach currency"]},
+            partial_state,
+        )
+        self.assertTrue(neg_ok["accepted"])
+        bad_act, _ = execute_tool("submit_report", {"headline": "Valid title", "summary": "Valid summary", "next_actions": []}, partial_state)
+        self.assertIn("error", bad_act)
+        bad_len, _ = execute_tool("submit_report", {"headline": "No", "summary": "No", "next_actions": ["Fix"]}, partial_state)
+        self.assertIn("error", bad_len)
+
+        empty_resp = MagicMock()
+        empty_resp.generate.return_value = {"candidates": [{"content": {"role": "model", "parts": []}}]}
+        res_empty = run_triage("Check duplicate rows", scenario_id="duplicate", mode="live", client=empty_resp)
+        self.assertEqual(res_empty["source"], "fallback")
+        self.assertEqual(res_empty["status"], "VERIFIED")

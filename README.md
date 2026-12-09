@@ -4,8 +4,8 @@
 
 [![Verify LedgerGuard](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml/badge.svg)](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-34%20Py%20%2B%205%20JS-brightgreen)
-![Coverage](https://img.shields.io/badge/branch%20coverage-87%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-38%20Py%20%2B%205%20JS-brightgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-93%25-brightgreen)
 ![Smoke](https://img.shields.io/badge/smoke%20checks-16%2F16-brightgreen)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%20Tool%20Calling-4285F4)
 [![Vercel Live](https://img.shields.io/badge/Vercel-Live%20Demo-000000?logo=vercel)](https://pipeline-medic-five.vercel.app/)
@@ -30,7 +30,7 @@
 | **AI vs. Code Boundary** | Gemini selects allowlisted tools (`inspect_and_profile`, `simulate_repair`, `verify_holdout`, `submit_report`), adapts on errors, and summarizes evidence. Deterministic Python code (`agent.py`, `operations.py`) executes edits on copies, runs decimal ledger math, and assigns the release verdict. |
 | **Reliability** | Bounded 6-turn loop, 12s per-call timeout, 40s request budget, automatic fallback model (`gemini-flash-lite-latest`), safety filters (`BLOCK_MEDIUM_AND_ABOVE`), deterministic recovery planner, and TTL caching for verified AI runs. |
 | **Security** | Server-side `GEMINI_API_KEY`, `<untrusted_request>` delimiter isolation, unsupported-claim guard in `submit_report`, strict CSP & `DENY`/`nosniff`/`COOP` headers across success and `401`/`405`/`422`/`429` error responses, `Sec-Fetch-Site` + `Origin` checks, proxy-gated rate limiting (`Retry-After`, `X-RateLimit-Remaining`), and CSV formula escaping. |
-| **Evidence** | **34/34** Python unit/HTTP/agent tests (**87%** branch coverage) · **5/5** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **28/28** adversarial currency/unit/date/holdout traps (`0.0` false acceptance) · **400/400** reconciliation fixtures · `ruff` clean. |
+| **Evidence** | **38/38** Python unit/HTTP/agent tests (**93%** branch coverage) · **5/5** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **28/28** adversarial currency/unit/date/holdout traps (`0.0` false acceptance) · **400/400** reconciliation fixtures · `ruff` & `mypy` clean. |
 
 ---
 

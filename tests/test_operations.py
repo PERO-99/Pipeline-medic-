@@ -291,3 +291,59 @@ class Operations(unittest.TestCase):
             [{"transaction_id": "H1", "amount": "50", "currency": "INR", "unit": "kg"}],
         )
         self.assertEqual(kg_unit["status"], "VERIFIED")
+
+    def test_money_date_unit_and_holdout_edge_branches(self):
+        from decimal import Decimal
+
+        from operations import ingest_text as _ingest_text
+        from operations import parse_money_cell
+
+        self.assertEqual(parse_money_cell("1,200 USD")[:2], (Decimal("1200"), "USD"))
+        self.assertIsNotNone(parse_money_cell("USD 100 INR")[3])
+        self.assertIsNotNone(parse_money_cell("₹ 100 USD")[3])
+        self.assertIsNotNone(parse_money_cell("USD")[3])
+        self.assertIsNotNone(parse_money_cell("1.234,56")[3])
+        self.assertIsNotNone(parse_money_cell("9" * 30)[3])
+        self.assertIsNotNone(parse_money_cell("USD 100", declared_currency="INR")[3])
+        self.assertIsNone(clean_amount_text("100"))
+        self.assertIsNone(clean_amount_text("₹100"))
+        self.assertEqual(normalize_date_value("12/25/2026", None), "2026-12-25")
+        self.assertIsNotNone(parse_date_or_timestamp("31/02/2026")[1])
+        self.assertIsNotNone(parse_date_or_timestamp("2026-99-99T10:00:00Z")[1])
+        self.assertIsNotNone(parse_date_or_timestamp("Feb 3, 2026")[1])
+        self.assertIsNotNone(parse_date_or_timestamp("")[1])
+
+        bad_units = [
+            evaluate_checks([{"order_id": "1", "amount": "10", "currency": "INR"}], declared_unit="gold"),
+            evaluate_checks([{"order_id": "1", "amount": "10", "currency": "INR", "amount_unit": ""}]),
+            evaluate_checks([{"order_id": "1", "amount": "10", "currency": "INR", "amount_unit": "tokens"}]),
+            evaluate_checks([
+                {"order_id": "1", "amount": "10", "currency": "INR", "amount_unit": "paise"},
+                {"order_id": "2", "amount": "10", "currency": "INR", "amount_unit": "rupees"},
+            ]),
+            evaluate_checks([{"order_id": "1", "amount": "10", "currency": "INR", "unit": "custom_crate"}]),
+        ]
+        for ev in bad_units:
+            self.assertEqual(determine_verdict(ev, has_reference=False), "NEEDS EVIDENCE")
+
+        inv_ref = investigate(
+            [{"order_id": "1", "amount": "10", "currency": "INR"}],
+            [{"order_id": "", "amount": "10", "currency": "INR"}],
+        )
+        self.assertEqual(inv_ref["status"], "NEEDS EVIDENCE")
+        empty_hold = investigate(
+            [{"order_id": "1", "amount": "10", "currency": "INR"}],
+            [{"order_id": "1", "amount": "10", "currency": "INR"}],
+            [],
+            [],
+        )
+        self.assertEqual(empty_hold["status"], "NEEDS EVIDENCE")
+        adv = investigate(
+            _ingest_text("order_id,amount,currency\nA1 ,100,USD\nA1 ,100,USD"),
+            _ingest_text("order_id,amount,currency\nA1,100,USD"),
+            _ingest_text("order_id,amount,currency\nH1,50,USD"),
+            _ingest_text("order_id,amount,currency\nH1,50,USD"),
+            advisor=lambda _: ("combined", {"totalTokenCount": 12}),
+        )
+        self.assertEqual(adv["status"], "VERIFIED")
+        self.assertEqual(adv["source"], "gemini")

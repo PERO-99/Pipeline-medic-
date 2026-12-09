@@ -203,3 +203,63 @@ class ApiTests(unittest.TestCase):
         self.assertEqual({k.lower(): v for k, v in hdrs.items()}.get("x-frame-options"), "DENY")
         header = "Basic " + b64encode(b"analyst:unit-only").decode()
         self.assertEqual(self.request("GET", "/", Authorization=header)[0], 200)
+
+    def test_proxy_headers_upload_errors_and_routes(self):
+        import server
+
+        self.assertEqual(self.request("GET", "/favicon.ico")[0], 204)
+        st_demo, _, _ = self.request("GET", "/api/demo/mixed")
+        self.assertEqual(st_demo, 200)
+        st_v, hdrs_v, _ = self.request(
+            "GET",
+            "/api/index",
+            **{"X-Vercel-Original-Url": "/healthz", "X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(st_v, 200)
+        self.assertIn("strict-transport-security", {k.lower(): v for k, v in hdrs_v.items()})
+
+        bad_payloads: tuple[Any, ...] = (
+            [],
+            {"mode": "bogus"},
+            {"mode": "demo", "scenario_id": "unknown"},
+            {"mode": "demo", "goal": "Fix duplicate orders", "locale": "yearfirst"},
+        )
+        for bad in bad_payloads:
+            self.assertEqual(self.request("POST", "/api/triage", bad)[0], 400)
+
+        self.assertEqual(self.request("POST", "/api/investigate", {"goal": "missing"})[0], 400)
+        self.assertEqual(
+            self.request("POST", "/api/investigate", {"source": {"name": "a.csv", "data": "not-b64!!!"}})[0],
+            400,
+        )
+        valid_src = {"name": "a.csv", "data": b64encode(b"order_id,amount,currency\nTX-1,10,USD\n").decode()}
+        self.assertEqual(
+            self.request("POST", "/api/investigate", {"source": valid_src, "locale": "bad"})[0],
+            400,
+        )
+        with patch.object(server.UPLOAD_SLOTS, "acquire", return_value=False):
+            st_busy, hdrs_busy, _ = self.request("POST", "/api/investigate", {"source": valid_src})
+            self.assertEqual(st_busy, 429)
+            self.assertEqual({k.lower(): v for k, v in hdrs_busy.items()}.get("retry-after"), "10")
+
+    @patch.dict("os.environ", {"VERCEL": "1", "GEMINI_API_KEY": "test-key"})
+    @patch("server.run_triage")
+    def test_upload_cache_and_proxy_budget(self, mock_triage):
+        import server
+
+        server.BUDGET.clear()
+        server.TRIAGE_CACHE._items.clear()
+        mock_triage.return_value = {"status": "VERIFIED", "source": "gemini", "trace": []}
+        src = {"name": "u.csv", "data": b64encode(b"order_id,amount,currency\nTX-1,10,USD\n").decode()}
+        st1, _, _ = self.request(
+            "POST", "/api/investigate", {"planner": "gemini", "source": src}, **{"X-Real-Ip": "203.0.113.9"}
+        )
+        st2, _, b2 = self.request(
+            "POST", "/api/investigate", {"planner": "gemini", "source": src}, **{"X-Real-Ip": "203.0.113.9"}
+        )
+        self.assertEqual(st1, 200)
+        self.assertEqual(st2, 200)
+        self.assertTrue(json.loads(b2)["cached"])
+        mock_triage.assert_called_once()
+        server.BUDGET.clear()
+        server.TRIAGE_CACHE._items.clear()
