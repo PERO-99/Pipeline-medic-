@@ -40,7 +40,7 @@ class GeminiToolClient:
             "tools": [{"functionDeclarations": self.function_declarations}],
             "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
             "safetySettings": SAFETY_SETTINGS,
-            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 256},
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
         req = urllib.request.Request(

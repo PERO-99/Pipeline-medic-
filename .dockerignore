@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.pyc
+.env
+.coverage
+.mypy_cache
+.ruff_cache
+tests
+docs
+scratch
