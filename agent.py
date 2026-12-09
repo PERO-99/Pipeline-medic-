@@ -922,8 +922,8 @@ def run_triage(
         _run_deterministic_plan(state, parsed, trace, now)
         return _assemble_response(state, "demo", None, trace, usage, started_at, parsed["goal"], now)
 
-    active_model = model or os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
-    fb_model = fallback_model or os.environ.get("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
+    active_model: str = model if model is not None else (os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL)
+    fb_model: str = fallback_model if fallback_model is not None else (os.environ.get("GEMINI_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODEL)
     llm = client or GeminiToolClient(SYSTEM_INSTRUCTION, FUNCTION_DECLARATIONS)
     model_failed, final_model = _execute_gemini_turns(
         state, parsed, llm, active_model, fb_model, trace, usage, max_turns, call_timeout_s, max_request_s, started_at, now
