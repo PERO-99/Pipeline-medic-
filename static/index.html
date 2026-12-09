@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="LedgerGuard autonomously diagnoses, simulates repairs on isolated copies, and verifies financial CSV/XLSX imports with bounded Google Gemini tool orchestration.">
   <title>LedgerGuard · Autonomous pipeline triage agent</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/console.css">
   <script defer src="/console.js"></script>
 </head>
@@ -40,7 +42,7 @@
         </button>
       </nav>
       <div class="sidefoot">
-        <button type="button" id="themeBtn" class="themebtn" aria-label="Toggle color theme">
+        <button type="button" id="themeBtn" class="themebtn" aria-label="Toggle color theme" aria-pressed="false">
           <span aria-hidden="true">◐</span>
           <span id="themeLabel">Light theme</span>
         </button>
@@ -53,7 +55,7 @@
         <header class="pagehead">
           <span class="kicker"><i aria-hidden="true"></i> AUTONOMOUS SYSTEMS · ZERO-UPLOAD DEMO READY</span>
           <h1 id="triageHeading" tabindex="-1">Triage agent</h1>
-          <p>Describe a broken sales or settlement import in plain words, or pick a scenario. The agent plans bounded repairs, executes on an isolated copy, and verifies totals against an independent ledger.</p>
+          <p>Describe a broken sales or settlement import in plain words, paste CSV rows, or pick a scenario. The agent plans bounded repairs, executes on an isolated copy, and verifies totals against an independent ledger.</p>
         </header>
         <div class="workspace">
           <form id="agentForm" class="card formcard" novalidate>
@@ -88,18 +90,21 @@
                 </label>
                 <label class="profile">
                   <input type="radio" name="scenario" value="schema_drift">
-                  <strong>Mixed dates &amp; no ledger</strong>
-                  <span>International feed without a reference ledger — flags risks and missing evidence.</span>
+                  <strong>Mixed dates &amp; currency</strong>
+                  <span>International feed with currency symbols, mixed dates, and missing ledger — cleans formats safely.</span>
                 </label>
               </fieldset>
             </div>
             <div id="livePane" hidden>
               <div class="field">
-                <label class="fieldlabel" for="goalInput">Describe your pipeline issue in plain words</label>
-                <p id="goalHint" class="hint">Mention duplicate rows, whitespace in IDs, amount mismatches, or mixed date formats. Gemini orchestrates tools and deterministic checks verify every claim.</p>
+                <label class="fieldlabel" for="goalInput">Describe your pipeline issue or paste CSV</label>
+                <p id="goalHint" class="hint">Describe duplicates, whitespace, formatted currency, or date drift—or paste CSV rows directly. Off-topic requests are rejected with HTTP 422.</p>
                 <textarea id="goalInput" rows="6" maxlength="600" aria-describedby="goalHint goalCount" placeholder="Example: Our daily settlement CSV has trailing spaces around order IDs and 4 duplicate rows. Diagnose, repair safely, and verify totals against our ledger."></textarea>
                 <div class="fieldfoot">
-                  <button type="button" id="useExample" class="btnlink">Use an example</button>
+                  <span class="linkgroup">
+                    <button type="button" id="useExample" class="btnlink">Try text example</button>
+                    <button type="button" id="useCsvExample" class="btnlink">Paste CSV example</button>
+                  </span>
                   <span id="goalCount" class="muted">0/600</span>
                 </div>
               </div>

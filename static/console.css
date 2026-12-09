@@ -106,19 +106,22 @@ h2,h3,h4{margin:0;letter-spacing:-.02em}
 .segment input{position:absolute;opacity:0;pointer-events:none}
 .segment span{display:block;text-align:center;padding:8px 10px;border-radius:7px;font-size:13.5px;font-weight:650;color:var(--muted);transition:background .18s ease,color .18s ease}
 .segment input:checked+span{background:var(--primary);color:var(--on-primary);box-shadow:0 2px 10px rgba(29,78,216,.3)}
+.segment:has(input:focus-visible) span{outline:2px solid var(--focus);outline-offset:2px}
 .profiles{border:0;padding:0;margin:0;display:grid;gap:8px}
 .fieldlabel{display:block;font-size:13.5px;font-weight:700;margin-bottom:6px;padding:0}
 .profile{display:grid;gap:3px;padding:11px 13px;border:1px solid var(--border);border-radius:11px;background:var(--surface-2);cursor:pointer;position:relative;padding-left:36px;transition:border-color .16s ease,background .16s ease}
 .profile:hover{background:var(--surface-hover);border-color:var(--border-strong)}
 .profile input{position:absolute;left:12px;top:14px;accent-color:var(--accent)}
 .profile:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.profile:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 .profile strong{font-size:13.5px}
 .profile span{font-size:12px;color:var(--muted);line-height:1.4}
 .field{display:grid;gap:6px}
 .hint{margin:0;font-size:12.5px;color:var(--muted)}
 textarea{width:100%;font:14px/1.55 inherit;color:var(--text);background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;padding:11px 13px;resize:vertical;min-height:124px;transition:border-color .16s ease,box-shadow .16s ease}
 textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-.fieldfoot{display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.fieldfoot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;flex-wrap:wrap}
+.linkgroup{display:flex;gap:12px;align-items:center}
 .btnlink{background:none;border:0;padding:0;color:var(--accent);font:600 12.5px/1 inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .muted{color:var(--muted)}
 .optionalbox{border:1px dashed var(--border-strong);border-radius:11px;padding:10px 12px;background:var(--surface-2)}

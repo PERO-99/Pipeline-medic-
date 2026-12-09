@@ -7,10 +7,12 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
 from agent import (
     FUNCTION_DECLARATIONS,
     SYSTEM_INSTRUCTION,
     AgentState,
+    GoalRejectedError,
     TtlCache,
     build_scenario_datasets,
     execute_tool,
@@ -38,7 +40,7 @@ def fc_response(name, args, tokens=25):
 
 
 class AutonomousAgentTests(unittest.TestCase):
-    def test_natural_language_parsing_and_validation(self):
+    def test_natural_language_parsing_validation_and_off_domain_rejection(self):
         self.assertEqual(parse_goal("Remove duplicate webhook orders and verify totals")["scenario_id"], "duplicate")
         self.assertEqual(parse_goal("Trailing whitespace on order IDs causes drift")["scenario_id"], "mixed")
         self.assertEqual(parse_goal("Amount mismatch with bank settlement ledger")["scenario_id"], "mismatch")
@@ -47,6 +49,15 @@ class AutonomousAgentTests(unittest.TestCase):
             parse_goal("hi")
         with self.assertRaises(ValueError):
             parse_goal("x" * 601)
+        with self.assertRaises(GoalRejectedError):
+            parse_goal("Write a short poem about mountain clouds and rain.")
+
+    def test_inline_csv_parsing_and_repair(self):
+        prompt = 'Clean this batch:\norder_id,amount,order_date\nTX-1 ,"$1,500",20/12/2026\nTX-1,"$1,500",20/12/2026'
+        res = run_triage(prompt, mode="demo")
+        self.assertEqual(res["scenario_id"], "inline_csv")
+        self.assertEqual(res["status"], "NEEDS EVIDENCE")
+        self.assertEqual(res["output"], [{"order_id": "TX-1", "amount": "1500", "order_date": "2026-12-20"}])
 
     def test_unknown_tool_invalid_args_and_out_of_order_recovery(self):
         src, ref, hold, holdref = build_scenario_datasets("mixed")
@@ -174,21 +185,31 @@ class AutonomousAgentTests(unittest.TestCase):
         self.assertEqual(res["status"], "REJECTED")
         self.assertTrue(any(s["tool"] == "Input guard" for s in res["trace"]))
 
-    def test_demo_path_no_api_key_and_schema_drift(self):
-        res = run_triage("International export has mixed date formats and no ledger", mode="demo")
+    def test_demo_path_no_api_key_and_schema_drift_repairs_formats(self):
+        res = run_triage("International export has mixed date formats and currency symbols with no ledger", mode="demo")
         self.assertEqual(res["source"], "demo")
         self.assertEqual(res["status"], "NEEDS EVIDENCE")
+        self.assertIn("Normalize amounts", res["plan"])
+        self.assertIn("Standardize ISO dates", res["plan"])
         self.assertEqual(res["usage"]["modelCalls"], 0)
 
-    def test_exported_regression_test_passes(self):
-        res = run_triage("Fix duplicate orders and trailing whitespace", scenario_id="mixed", mode="demo")
-        self.assertIn("TriageRegressionTest", res["regression_test"])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            shutil.copy(Path(__file__).resolve().parents[1] / "operations.py", root)
-            (root / "regression.py").write_text(res["regression_test"], encoding="utf-8")
-            proc = subprocess.run([sys.executable, "regression.py"], cwd=root, capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
+    def test_exported_regression_tests_execute_for_verified_and_partial(self):
+        verified = run_triage("Fix duplicate orders and trailing whitespace", scenario_id="mixed", mode="demo")
+        partial_datasets = (
+            [{"order_id": "A1 ", "amount": "100"}, {"order_id": "A1", "amount": "100"}],
+            [{"order_id": "A1", "amount": "100"}],
+            None,
+            None,
+        )
+        partial = run_triage("Check upload", mode="demo", datasets=partial_datasets)
+        self.assertEqual(partial["status"], "PARTIALLY VERIFIED")
+        for res in (verified, partial):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                shutil.copy(Path(__file__).resolve().parents[1] / "operations.py", root)
+                (root / "regression.py").write_text(res["regression_test"], encoding="utf-8")
+                proc = subprocess.run([sys.executable, "regression.py"], cwd=root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_cache_safety_ttl(self):
         cache = TtlCache(max_entries=2, ttl_s=60)
@@ -214,4 +235,10 @@ class AutonomousAgentTests(unittest.TestCase):
         req = open_url.call_args.args[0]
         sent = json.loads(req.data.decode())
         self.assertEqual(len(sent["safetySettings"]), 4)
+        self.assertEqual(len(sent["tools"][0]["functionDeclarations"]), 4)
         self.assertEqual(open_url.call_args.kwargs["timeout"], 9.5)
+        with self.assertRaises(ValueError):
+            client.generate("bad model!", [])
+        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}, clear=False):
+            with self.assertRaises(RuntimeError):
+                client.generate("gemini-3.5-flash-lite", [])

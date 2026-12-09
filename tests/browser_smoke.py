@@ -1,4 +1,5 @@
 import os
+
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
@@ -12,6 +13,7 @@ with sync_playwright() as pw:
         page.locator("#resultHeading").wait_for()
         assert page.locator("#resultHeading").evaluate("(e) => document.activeElement === e")
         page.get_by_role("button", name="Approve export").click()
+        assert page.get_by_role("button", name="Revoke approval").evaluate("(e) => document.activeElement === e")
         assert page.get_by_role("button", name="Download repaired CSV").is_enabled()
         page.get_by_role("button", name="Revoke approval").click()
         assert not page.get_by_role("button", name="Download repaired CSV").is_enabled()

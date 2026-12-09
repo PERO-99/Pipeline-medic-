@@ -30,6 +30,9 @@ def main():
     st, _, body = request(f"{base}/healthz")
     check("GET /healthz returns 200", st == 200 and '"ok": true' in body.lower(), f"status {st}")
 
+    st, hdrs, _ = request(f"{base}/favicon.svg")
+    check("GET /favicon.svg returns 200 SVG", st == 200 and "svg" in {k.lower(): v for k, v in hdrs.items()}.get("content-type", ""))
+
     st, hdrs, html = request(f"{base}/")
     hdrs_low = {k.lower(): v for k, v in hdrs.items()}
     csp = hdrs_low.get("content-security-policy", "")
@@ -50,8 +53,19 @@ def main():
     check("Demo triage returns 200 VERIFIED", st == 200 and parsed.get("status") == "VERIFIED", f"status {st}")
     check("API response carries X-Request-Id", bool(hdrs_low.get("x-request-id")))
 
+    st, _, _ = request(
+        f"{base}/api/triage",
+        method="POST",
+        data={"goal": "Tell me a bedtime story about dragons", "mode": "demo"},
+        headers={"Origin": origin},
+    )
+    check("Off-domain prompt rejected (422)", st == 422, f"status {st}")
+
     st, _, _ = request(f"{base}/api/triage", method="POST", data={"goal": "", "scenario_id": "mixed", "mode": "demo"}, headers={"Origin": "https://evil.example"})
     check("Cross-origin POST rejected (403)", st == 403, f"status {st}")
+
+    st, _, _ = request(f"{base}/api/triage", method="POST", data={"goal": "", "scenario_id": "mixed", "mode": "demo"}, headers={"Sec-Fetch-Site": "cross-site", "Origin": origin})
+    check("Sec-Fetch-Site cross-site rejected (403)", st == 403, f"status {st}")
 
     st, _, _ = request(f"{base}/api/triage", method="POST", data="x", headers={"Content-Type": "text/plain", "Origin": origin})
     check("Wrong Content-Type rejected (415)", st == 415, f"status {st}")
@@ -62,8 +76,9 @@ def main():
     st, _, _ = request(f"{base}/api/triage", method="POST", data={"goal": "x" * 5000, "mode": "demo"}, headers={"Origin": origin})
     check("Oversized body rejected (413)", st == 413, f"status {st}")
 
-    st, _, _ = request(f"{base}/api/triage", method="PUT", data={})
-    check("Unsupported PUT rejected (405)", st == 405, f"status {st}")
+    st, hdrs, _ = request(f"{base}/api/triage", method="PUT", data={})
+    low = {k.lower(): v for k, v in hdrs.items()}
+    check("Unsupported PUT rejected (405) with CSP", st == 405 and "default-src 'self'" in low.get("content-security-policy", ""), f"status {st}")
 
     print(f"\n{failures} check(s) failed" if failures else "\nAll smoke checks passed")
     sys.exit(1 if failures else 0)

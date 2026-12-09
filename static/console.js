@@ -4,8 +4,9 @@ const SCENARIOS = {
   mixed: 'Our daily settlement CSV has trailing spaces around order IDs like TX-4100 and 4 duplicate rows. Diagnose, repair safely, and verify totals against our ledger.',
   duplicate: 'Customers were double-charged by retry webhooks—deduplicate exact duplicate rows without losing valid orders, and verify totals.',
   mismatch: 'Order TX-4103 amount disagrees with the bank settlement ledger. Try permitted repairs and check if the batch can be safely released.',
-  schema_drift: 'An international vendor export has mixed date formats and no independent ledger yet. Profile the risks and report what evidence is missing.'
+  schema_drift: 'An international vendor export has formatted currency amounts, mixed date formats, duplicates, and no independent ledger yet. Profile and clean safe formats while reporting missing evidence.'
 };
+const CSV_EXAMPLE = 'order_id,amount,order_date\nORD-101 ,"$1,250.00",20/12/2026\nORD-101,"$1,250.00",20/12/2026\nORD-102,"$2,400.00",2026-12-21';
 const FILE_KEYS = {
   source: 'Source batch (CSV / XLSX)',
   reference: 'Reference ledger (optional)',
@@ -13,13 +14,46 @@ const FILE_KEYS = {
   holdref: 'Holdout reference (optional)'
 };
 let activeRun = null;
+let activeUploadName = '';
 let approved = false;
 let timerId = null;
 let serial = 0;
 const sessionLog = [];
 
+function escapeCsvCell(v) {
+  const s = String(v);
+  const safe = /^[\s]*[=+@\-\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?$/.test(s) ? "'" + s : s;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
+
+function rowsToCsv(rows) {
+  if (!rows || !rows.length) return '';
+  const keys = Object.keys(rows[0]);
+  return [keys, ...rows.map(r => keys.map(k => r[k]))].map(r => r.map(escapeCsvCell).join(',')).join('\r\n');
+}
+
+function exportCsvFilename(baseName, scenarioId) {
+  const clean = String(baseName || '').replace(/\.(csv|xlsx)$/i, '').replace(/[^a-zA-Z0-9._-]/g, '-');
+  if (clean) return clean + '-repaired.csv';
+  if (scenarioId) return scenarioId + '-repaired.csv';
+  return 'repaired.csv';
+}
+
+function sourceLabel(data) {
+  if (data.source === 'gemini') return data.cached ? 'Gemini agent · cached' : 'Planned by Gemini agent';
+  if (data.source === 'fallback') return 'Deterministic fallback';
+  return 'Demo · deterministic';
+}
+
+function statusClass(status) {
+  if (status === 'VERIFIED') return 'badge ok';
+  if (status === 'REJECTED') return 'badge bad';
+  return 'badge warn';
+}
+
 function announce(msg) {
-  $('#liveStatus').textContent = msg;
+  const node = $('#liveStatus');
+  if (node) node.textContent = msg;
 }
 
 function recordAudit(eventText, datasetLabel) {
@@ -54,18 +88,6 @@ function animateNumber(node, target, suffix = '') {
     if (p < 1) requestAnimationFrame(tick);
   }
   requestAnimationFrame(tick);
-}
-
-function statusClass(status) {
-  if (status === 'VERIFIED') return 'badge ok';
-  if (status === 'REJECTED') return 'badge bad';
-  return 'badge warn';
-}
-
-function sourceLabel(data) {
-  if (data.source === 'gemini') return data.cached ? 'Gemini agent · cached' : 'Planned by Gemini agent';
-  if (data.source === 'fallback') return 'Deterministic fallback';
-  return 'Demo · deterministic';
 }
 
 function stopTimer() {
@@ -142,7 +164,7 @@ function showError(msg, canSuggestDemo) {
   el(alert, 'strong', 'Could not complete triage');
   el(alert, 'p', msg);
   if (canSuggestDemo) {
-    el(alert, 'p', 'Tip: switch to Demo mode to run the full tool pipeline without an API key.', 'muted');
+    el(alert, 'p', 'Tip: switch to Demo mode or attach a CSV file to run the full tool pipeline cleanly.', 'muted');
     const row = el(alert, 'div', '', 'actbar');
     const btn = el(row, 'button', 'Run in Demo mode instead →', 'btnghost');
     btn.type = 'button';
@@ -216,6 +238,16 @@ function downloadFile(name, content, mime) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function renderAuditContents(auditCountNode, auditBodyNode) {
+  auditCountNode.textContent = sessionLog.length + ' events';
+  auditBodyNode.replaceChildren();
+  if (sessionLog.length) {
+    buildTable(auditBodyNode, ['Time', 'Dataset', 'Event'], sessionLog.map(x => [x.time, x.dataset, x.event]));
+  } else {
+    el(auditBodyNode, 'p', 'No audit events recorded yet.', 'muted');
+  }
+}
+
 function renderResults(data) {
   stopTimer();
   activeRun = data;
@@ -228,6 +260,7 @@ function renderResults(data) {
   const badges = el(summary, 'div', '', 'badges');
   el(badges, 'span', data.status, statusClass(data.status));
   el(badges, 'span', sourceLabel(data), 'badge');
+  if (data.dataset_name) el(badges, 'span', data.dataset_name, 'badge');
   const h2 = el(summary, 'h2', data.headline || 'Investigation complete');
   h2.id = 'resultHeading';
   h2.tabIndex = -1;
@@ -281,20 +314,23 @@ function renderResults(data) {
   el(rHead, 'h3', 'Proposed repair & safe export');
   el(rHead, 'span', (data.plan && data.plan.length) ? data.plan.join(' → ') : 'No edits applied');
 
+  const statusCallout = el(repCard, 'div', '', 'callout');
   if (data.status === 'VERIFIED') {
-    el(repCard, 'div', approved
+    statusCallout.className = 'callout ok';
+    statusCallout.textContent = approved
       ? 'Export approved for this session. Original rows stay unmodified.'
-      : 'All 6 primary checks and disjoint holdout passed. Approve export to download the repaired CSV.', 'callout ok');
+      : 'All 6 primary checks and disjoint holdout passed. Approve export to download the repaired CSV.';
   } else if (data.status === 'REJECTED') {
-    el(repCard, 'div', 'Export locked: reconciliation against the reference or holdout ledger failed. Original data was preserved.', 'callout bad');
+    statusCallout.className = 'callout bad';
+    statusCallout.textContent = 'Export locked: reconciliation against the reference or holdout ledger failed. Original data was preserved.';
   } else {
-    el(repCard, 'div', 'Export locked until a trusted reference ledger and disjoint holdout batch confirm all checks.', 'callout');
+    statusCallout.textContent = 'Export locked until a trusted reference ledger and disjoint holdout batch confirm all checks.';
   }
 
   if (data.changes && data.changes.length) {
     buildTable(repCard, ['Row', 'Action', 'Before', 'After'], data.changes.map(c => {
       const k = c.after ? Object.keys(c.before).find(x => c.before[x] !== c.after[x]) : Object.keys(c.before)[0];
-      return [c.row, c.after ? 'Trim identifier' : 'Remove duplicate', JSON.stringify(c.before[k]), c.after ? JSON.stringify(c.after[k]) : 'Removed'];
+      return [c.row, c.action || (c.after ? 'Normalize cell' : 'Remove duplicate'), JSON.stringify(c.before[k]), c.after ? JSON.stringify(c.after[k]) : 'Removed'];
     }));
   }
 
@@ -302,22 +338,16 @@ function renderResults(data) {
   const approveBtn = el(bar, 'button', approved ? 'Revoke approval' : 'Approve export', approved ? 'btnghost' : 'btnprimary');
   approveBtn.type = 'button';
   approveBtn.disabled = data.status !== 'VERIFIED';
-  approveBtn.onclick = () => {
-    approved = !approved;
-    recordAudit(approved ? 'Export approved' : 'Approval revoked', data.scenario_id || 'Dataset');
-    renderResults(activeRun);
-  };
 
   const dlBtn = el(bar, 'button', 'Download repaired CSV', 'btnghost');
   dlBtn.type = 'button';
   dlBtn.disabled = !approved || !data.output || !data.output.length;
   dlBtn.onclick = () => {
     if (!data.output || !data.output.length) return;
-    const keys = Object.keys(data.output[0]);
-    const esc = v => '"' + (/^[\s]*[=+@\-\t\r]/.test(v) && !/^[-+]?\d+(\.\d+)?$/.test(v) ? "'" : '') + String(v).replaceAll('"', '""') + '"';
-    const csv = [keys, ...data.output.map(r => keys.map(k => r[k]))].map(r => r.map(esc).join(',')).join('\r\n');
-    downloadFile('repaired.csv', csv, 'text/csv');
-    recordAudit('Downloaded repaired.csv', data.scenario_id || 'Dataset');
+    const csvName = exportCsvFilename(activeUploadName, data.scenario_id);
+    downloadFile(csvName, rowsToCsv(data.output), 'text/csv');
+    recordAudit('Downloaded ' + csvName, data.scenario_id || 'Dataset');
+    renderAuditContents(auditCount, auditBody);
   };
 
   if (data.regression_test) {
@@ -326,6 +356,7 @@ function renderResults(data) {
     regBtn.onclick = () => {
       downloadFile('regression.py', data.regression_test, 'text/x-python');
       recordAudit('Downloaded regression.py', data.scenario_id || 'Dataset');
+      renderAuditContents(auditCount, auditBody);
     };
   }
 
@@ -380,13 +411,22 @@ function renderResults(data) {
   const auditBox = el(stack, 'details', '', 'tracebox');
   const auditSum = el(auditBox, 'summary');
   el(auditSum, 'span', 'Session audit log');
-  el(auditSum, 'span', sessionLog.length + ' events', 'muted');
+  const auditCount = el(auditSum, 'span', '', 'muted');
   const auditBody = el(auditBox, 'div', '', 'tracebody');
-  if (sessionLog.length) {
-    buildTable(auditBody, ['Time', 'Dataset', 'Event'], sessionLog.map(x => [x.time, x.dataset, x.event]));
-  } else {
-    el(auditBody, 'p', 'No audit events recorded yet.', 'muted');
-  }
+  renderAuditContents(auditCount, auditBody);
+
+  approveBtn.onclick = () => {
+    approved = !approved;
+    approveBtn.textContent = approved ? 'Revoke approval' : 'Approve export';
+    approveBtn.className = approved ? 'btnghost' : 'btnprimary';
+    dlBtn.disabled = !approved || !activeRun || !activeRun.output || !activeRun.output.length;
+    statusCallout.textContent = approved
+      ? 'Export approved for this session. Original rows stay unmodified.'
+      : 'All 6 primary checks and disjoint holdout passed. Approve export to download the repaired CSV.';
+    recordAudit(approved ? 'Export approved' : 'Approval revoked', activeRun.scenario_id || 'Dataset');
+    renderAuditContents(auditCount, auditBody);
+    announce(approved ? 'Export approved. Download repaired CSV is enabled.' : 'Export approval revoked.');
+  };
 
   h2.focus();
 }
@@ -402,7 +442,10 @@ function syncMode() {
 
 async function runUploadedFiles(mode) {
   const id = ++serial;
-  const payload = {planner: mode === 'live' ? 'gemini' : 'local'};
+  const payload = {
+    planner: mode === 'live' ? 'gemini' : 'local',
+    goal: $('#goalInput').value.trim()
+  };
   for (const key of Object.keys(FILE_KEYS)) {
     const f = $('#file_' + key).files[0];
     if (!f) continue;
@@ -421,10 +464,8 @@ async function runUploadedFiles(mode) {
   if (!resp.ok) throw Error(result.error || 'Could not parse uploaded dataset.');
   if (id === serial) {
     approved = false;
-    result.source = mode === 'live' ? 'gemini' : 'demo';
-    result.headline = 'Analyzed uploaded dataset: ' + payload.source.name;
-    result.summary = 'Profiled ' + result.records + ' rows on an isolated copy.';
-    recordAudit('Uploaded & verified · ' + result.status, payload.source.name);
+    activeUploadName = payload.source.name;
+    recordAudit('Uploaded & verified · ' + result.status + ' (' + result.source + ')', payload.source.name);
     renderResults(result);
   }
 }
@@ -437,6 +478,7 @@ async function handleSubmit(ev) {
   btn.disabled = true;
   btn.textContent = 'Agent is running…';
   approved = false;
+  activeUploadName = '';
   showRunning(mode, hasSourceFile);
   try {
     if (hasSourceFile) {
@@ -450,7 +492,7 @@ async function handleSubmit(ev) {
       body = {goal: SCENARIOS[sid], scenario_id: sid, mode: 'demo'};
     } else {
       const goal = $('#goalInput').value.trim();
-      if (goal.length < 3) throw Error('Describe your pipeline issue in at least 3 characters, or click Use an example.');
+      if (goal.length < 3) throw Error('Describe your pipeline issue in at least 3 characters, or try an example.');
       body = {goal, mode: 'live'};
     }
     const resp = await fetch('/api/triage', {
@@ -479,9 +521,9 @@ async function loadMethodology() {
   el(arch, 'h2', 'Bounded autonomous loop');
   const ul1 = el(arch, 'ul', '', 'methodlist');
   [
-    'Understand: parses natural-language symptoms and wraps untrusted text in <untrusted_request> tags.',
+    'Understand: validates prompts or inline CSVs, wraps untrusted text in <untrusted_request> tags, and rejects off-domain prompts with HTTP 422.',
     'Plan & Select: Gemini function calling (max 6 turns, 12s timeout) chooses tools from an allowlist.',
-    'Execute on Copy: repairs run only on an isolated copy via Trim identifier and Remove exact duplicates.',
+    'Execute on Copy: repairs run only on an isolated copy (Trim identifier, Normalize amounts, Standardize ISO dates, Remove exact duplicates).',
     'Adapt & Recover: primary model failure retries on fallback model, then falls back deterministically.',
     'Verify Independently: 6 ledger checks + disjoint holdout check decide VERIFIED, REJECTED, or NEEDS EVIDENCE.'
   ].forEach(t => el(ul1, 'li', t));
@@ -493,7 +535,7 @@ async function loadMethodology() {
     'Zero client-side secrets: GEMINI_API_KEY stays strictly on the server.',
     'Unsupported-claim guard: submit_report rejects VERIFIED wording if deterministic verification failed.',
     'Upload hardening: 512 KiB max, 2,000 rows, XML entity/DOCTYPE rejection for XLSX files.',
-    'Transport & browser security: strict CSP, X-Frame-Options DENY, COOP, rate limits, and CSV formula escaping.'
+    'Transport & browser security: strict CSP across responses including 401/405, X-Frame-Options DENY, COOP, proxy-aware rate limits, and CSV formula escaping.'
   ].forEach(t => el(ul2, 'li', t));
 
   const benchCard = el(root, 'div', '', 'card full');
@@ -512,56 +554,81 @@ async function loadMethodology() {
   }
 }
 
-document.querySelectorAll('input[name="mode"]').forEach(r => r.onchange = syncMode);
-$('#goalInput').oninput = () => { $('#goalCount').textContent = $('#goalInput').value.length + '/600'; };
-$('#useExample').onclick = () => {
-  $('#goalInput').value = SCENARIOS.mixed;
-  $('#goalCount').textContent = $('#goalInput').value.length + '/600';
-};
-
-Object.entries(FILE_KEYS).forEach(([k, label]) => {
-  const lbl = el($('#filefields'), 'label', label);
-  const inp = el(lbl, 'input');
-  inp.type = 'file';
-  inp.id = 'file_' + k;
-  inp.accept = '.csv,.xlsx';
-});
-$('#clearFiles').onclick = () => {
-  Object.keys(FILE_KEYS).forEach(k => { $('#file_' + k).value = ''; });
-};
-
-$('#agentForm').onsubmit = handleSubmit;
-
-document.querySelectorAll('.navbtn[data-view]').forEach(btn => {
-  btn.onclick = () => {
-    const view = btn.dataset.view;
-    document.querySelectorAll('.navbtn[data-view]').forEach(b => {
-      const active = b.dataset.view === view;
-      b.classList.toggle('active', active);
-      if (active) b.setAttribute('aria-current', 'page');
-      else b.removeAttribute('aria-current');
-    });
-    $('#viewTriage').hidden = view !== 'triage';
-    $('#viewMethodology').hidden = view !== 'methodology';
-    if (view === 'methodology') {
-      loadMethodology();
-      $('#methodHeading').focus();
-    } else {
-      $('#triageHeading').focus();
-    }
-  };
-});
-
-$('#themeBtn').onclick = () => {
-  const light = document.documentElement.getAttribute('data-theme') === 'light';
+function applyTheme(light) {
   if (light) {
-    document.documentElement.removeAttribute('data-theme');
-    $('#themeLabel').textContent = 'Light theme';
-  } else {
     document.documentElement.setAttribute('data-theme', 'light');
     $('#themeLabel').textContent = 'Dark theme';
+    $('#themeBtn').setAttribute('aria-pressed', 'true');
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+    $('#themeLabel').textContent = 'Light theme';
+    $('#themeBtn').setAttribute('aria-pressed', 'false');
   }
-};
+}
 
-syncMode();
-showEmpty();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('input[name="mode"]').forEach(r => r.onchange = syncMode);
+  $('#goalInput').oninput = () => { $('#goalCount').textContent = $('#goalInput').value.length + '/600'; };
+  $('#useExample').onclick = () => {
+    $('#goalInput').value = SCENARIOS.mixed;
+    $('#goalCount').textContent = $('#goalInput').value.length + '/600';
+  };
+  $('#useCsvExample').onclick = () => {
+    $('#goalInput').value = CSV_EXAMPLE;
+    $('#goalCount').textContent = $('#goalInput').value.length + '/600';
+  };
+
+  Object.entries(FILE_KEYS).forEach(([k, label]) => {
+    const lbl = el($('#filefields'), 'label');
+    lbl.setAttribute('for', 'file_' + k);
+    el(lbl, 'span', label);
+    const inp = el(lbl, 'input');
+    inp.type = 'file';
+    inp.id = 'file_' + k;
+    inp.accept = '.csv,.xlsx';
+  });
+  $('#clearFiles').onclick = () => {
+    Object.keys(FILE_KEYS).forEach(k => { $('#file_' + k).value = ''; });
+    activeUploadName = '';
+  };
+
+  $('#agentForm').onsubmit = handleSubmit;
+
+  document.querySelectorAll('.navbtn[data-view]').forEach(btn => {
+    btn.onclick = () => {
+      const view = btn.dataset.view;
+      document.querySelectorAll('.navbtn[data-view]').forEach(b => {
+        const active = b.dataset.view === view;
+        b.classList.toggle('active', active);
+        if (active) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      });
+      $('#viewTriage').hidden = view !== 'triage';
+      $('#viewMethodology').hidden = view !== 'methodology';
+      if (view === 'methodology') {
+        loadMethodology();
+        $('#methodHeading').focus();
+      } else {
+        $('#triageHeading').focus();
+      }
+    };
+  });
+
+  $('#themeBtn').onclick = () => {
+    const nextLight = document.documentElement.getAttribute('data-theme') !== 'light';
+    applyTheme(nextLight);
+    try { localStorage.setItem('lg-theme', nextLight ? 'light' : 'dark'); } catch {}
+  };
+
+  let savedTheme = null;
+  try { savedTheme = localStorage.getItem('lg-theme'); } catch {}
+  const prefersLight = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  applyTheme(savedTheme ? savedTheme === 'light' : prefersLight);
+
+  syncMode();
+  showEmpty();
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = {escapeCsvCell, rowsToCsv, exportCsvFilename, sourceLabel, statusClass, SCENARIOS, CSV_EXAMPLE};
+}

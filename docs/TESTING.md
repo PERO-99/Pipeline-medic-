@@ -1,17 +1,23 @@
 # Testing & Benchmark Verification
 
-## Running the Test Suite
+## Running All Automated Checks
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m coverage run -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m coverage report
+node --check static/console.js
+node --test tests/frontend.test.mjs
+.\.venv\Scripts\python.exe -m pip_audit -r requirements.txt
 ```
 
 ### Test Coverage Map
 
-- `tests/test_agent.py` (11 tests): Natural-language parsing, unknown tool rejection, invalid args, out-of-order tool recovery, unsupported verification claim rejection, live multi-turn replanning, turn limit enforcement, primary-to-fallback model switching, deterministic fallback when all models fail, wall-clock timeout recovery, prompt-injection isolation, `GeminiToolClient` safety settings/timeout contract, demo mode without API key, TTL cache eviction/expiry, and executable `regression.py` export verification.
-- `tests/test_http.py` (7 tests): Static asset routes & `404` on removed legacy routes, `/api/scenarios`, `/api/triage` (demo, validation, payload limits, `405` method rejection, `503` before `429`, rate limiting & cache), `/api/investigate`, origin rejection, security headers + accessibility markup checks (`lang`, `#main`, `#liveStatus`, unique IDs), and optional Basic auth.
-- `tests/test_operations.py` (6 tests): CSV/XLSX parity, malformed CSV/size bounds, demo outcomes, planner recovery, conflicting references, and mixed date/currency detection.
-- `tests/browser_smoke.py`: Optional Playwright Chromium smoke checks at `390px` and `1280px` viewports.
+- `tests/test_agent.py` (12 tests): Natural-language parsing & inline CSV extraction, HTTP `422` off-domain rejection, unknown tool rejection, invalid args, out-of-order recovery, unsupported verification claim rejection, live multi-turn replanning, turn/timeout limits, primary-to-fallback model switching, deterministic fallback, prompt-injection isolation, `GeminiToolClient` safety settings/model validation, TTL cache eviction/expiry, and subprocess execution of exported `regression.py` (`VERIFIED` and `PARTIALLY VERIFIED`).
+- `tests/test_http.py` (8 tests): Static assets (`/favicon.svg`) & `404` on legacy paths, `/api/scenarios`, `/api/triage` (demo, `422`, `405` with CSP, `401` with security headers, `503` before `429`, spoofed `X-Forwarded-For` immunity locally, `Retry-After` & `X-RateLimit-Remaining`), `/api/investigate` live multi-turn agent & honest `fallback` preservation, gzip compression, and HTML/CSS accessibility checks.
+- `tests/test_operations.py` (8 tests): CSV/XLSX parity, malformed CSV/size bounds, demo outcomes, planner recovery, currency/date normalization repairs, conflicting references, mixed date/currency detection, and `PARTIALLY VERIFIED` regression assertions.
+- `tests/frontend.test.mjs` (4 tests): Node unit tests for CSV formula-injection escaping (`=`, `+`, `-`, `@`, `\t`, `\r`), filename sanitization, honest `sourceLabel`, and HTML/CSS focus-visible & reduced-motion contracts.
+- `tests/browser_smoke.py`: Playwright Chromium smoke checks at `390px` and `1280px` viewports (runs in CI via `.github/workflows/check.yml`).
 
 ## Running the Benchmark & Live Smoke Checks
 
@@ -20,4 +26,4 @@
 .\.venv\Scripts\python.exe scripts/smoke.py http://127.0.0.1:8000
 ```
 
-`benchmark.py` compares deterministic baseline, scripted AI-assisted tool orchestration, and failure/fallback recovery across the 4 triage scenarios plus 400 reconciliation fixtures. `scripts/smoke.py` verifies 13 live HTTP, header, and abuse-guard checks.
+`benchmark.py` evaluates deterministic baseline, scripted AI-assisted tool orchestration, failure/fallback recovery, and off-domain `422` rejection across the 4 triage scenarios plus 400 reconciliation fixtures. `scripts/smoke.py` verifies 16 live HTTP, header, and abuse-guard checks.

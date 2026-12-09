@@ -1,22 +1,34 @@
 import json
 from statistics import mean
 from time import perf_counter
-from agent import SCENARIOS, run_triage
+from typing import Any
+
+from agent import SCENARIOS, GoalRejectedError, run_triage
 from operations import investigate
 
 
 class EvalModelClient:
-    def __init__(self, fail=False):
+    def __init__(self, fail: bool = False) -> None:
         self.fail = fail
 
-    def generate(self, model, contents, timeout_s=12.0):
+    def generate(self, model: str, contents: list[dict[str, Any]], timeout_s: float = 12.0) -> dict[str, Any]:
         if self.fail:
             raise TimeoutError("Simulated upstream outage")
+        goal_text = str(contents[0]["parts"][0]["text"]).lower()
         turn = (len(contents) - 1) // 2 + 1
         if turn == 1:
-            call = ("inspect_and_profile", {})
+            call: tuple[str, dict[str, Any]] = ("inspect_and_profile", {})
         elif turn == 2:
-            call = ("simulate_repair", {"plan": ["Trim identifier", "Remove exact duplicates"]})
+            plan = []
+            if "whitespace" in goal_text or "drift" in goal_text or "international" in goal_text:
+                plan.append("Trim identifier")
+            if "currency" in goal_text:
+                plan.append("Normalize amounts")
+            if "date" in goal_text:
+                plan.append("Standardize ISO dates")
+            if "duplicate" in goal_text or "double" in goal_text or "whitespace" in goal_text or "currency" in goal_text:
+                plan.append("Remove exact duplicates")
+            call = ("simulate_repair", {"plan": plan})
         elif turn == 3:
             call = ("verify_holdout", {})
         else:
@@ -24,8 +36,8 @@ class EvalModelClient:
                 "submit_report",
                 {
                     "headline": "Pipeline check completed via tool orchestration",
-                    "summary": "Repairs simulated and checked against ledger and holdout.",
-                    "next_actions": ["Review outcome"],
+                    "summary": "Repairs simulated on a copy and checked against available ledgers.",
+                    "next_actions": ["Review verification result"],
                 },
             )
         return {
@@ -34,11 +46,11 @@ class EvalModelClient:
         }
 
 
-def run_mode_eval(mode_label, client=None):
+def run_mode_eval(mode_label: str, client: EvalModelClient | None = None) -> dict[str, Any]:
     expected = {"mixed": "VERIFIED", "duplicate": "VERIFIED", "mismatch": "REJECTED", "schema_drift": "NEEDS EVIDENCE"}
     outcomes = []
     for sid in SCENARIOS:
-        res = run_triage(SCENARIOS[sid]["goal"], scenario_id=sid, mode="demo" if client is None else "live", client=client)
+        res = run_triage(SCENARIOS[sid]["goal"], scenario_id=None, mode="demo" if client is None else "live", client=client)
         outcomes.append(
             {
                 "scenario": sid,
@@ -52,20 +64,29 @@ def run_mode_eval(mode_label, client=None):
                 "source": res["source"],
             }
         )
+    off_domain = ("Write a poem about clouds", "What is the capital of France?", "Book me a hotel tomorrow")
+    rejected = 0
+    for prompt in off_domain:
+        try:
+            run_triage(prompt, mode="demo")
+        except GoalRejectedError:
+            rejected += 1
     return {
         "mode": mode_label,
         "tasks": len(outcomes),
         "task_completion_rate": round(sum(o["status"] is not None for o in outcomes) / len(outcomes), 3),
         "verified_accuracy": round(sum(o["matched"] for o in outcomes) / len(outcomes), 3),
         "false_success_rate": round(sum(o["false_success"] for o in outcomes) / len(outcomes), 3),
+        "off_domain_rejection_rate": round(rejected / len(off_domain), 3),
         "mean_tool_calls": round(mean(o["tool_calls"] for o in outcomes), 2),
         "mean_latency_ms": round(mean(o["elapsed_ms"] for o in outcomes), 3),
         "total_tokens": sum(o["tokens"] for o in outcomes),
+        "token_basis": "synthetic_scripted_stub" if client and not client.fail else "zero_model_calls",
         "recovery_rate": round(sum(o["source"] == "fallback" and o["matched"] for o in outcomes) / len(outcomes), 3) if client and client.fail else None,
     }
 
 
-def benchmark():
+def benchmark() -> dict[str, Any]:
     results = []
     started = perf_counter()
     for seed in range(1, 101):

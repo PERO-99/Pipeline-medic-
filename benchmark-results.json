@@ -5,7 +5,7 @@
   "false_accepts": 0,
   "negative_controls": 300,
   "false_rejects": 0,
-  "mean_analysis_ms": 0.637,
+  "mean_analysis_ms": 0.31,
   "triage_modes": [
     {
       "mode": "baseline_deterministic",
@@ -13,9 +13,11 @@
       "task_completion_rate": 1.0,
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
-      "mean_tool_calls": 4.5,
-      "mean_latency_ms": 2.89,
+      "off_domain_rejection_rate": 1.0,
+      "mean_tool_calls": 4,
+      "mean_latency_ms": 1.205,
       "total_tokens": 0,
+      "token_basis": "zero_model_calls",
       "recovery_rate": null
     },
     {
@@ -24,9 +26,11 @@
       "task_completion_rate": 1.0,
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
+      "off_domain_rejection_rate": 1.0,
       "mean_tool_calls": 4,
-      "mean_latency_ms": 2.652,
+      "mean_latency_ms": 1.143,
       "total_tokens": 896,
+      "token_basis": "synthetic_scripted_stub",
       "recovery_rate": null
     },
     {
@@ -35,11 +39,13 @@
       "task_completion_rate": 1.0,
       "verified_accuracy": 1.0,
       "false_success_rate": 0.0,
-      "mean_tool_calls": 6.5,
-      "mean_latency_ms": 3.17,
+      "off_domain_rejection_rate": 1.0,
+      "mean_tool_calls": 6,
+      "mean_latency_ms": 1.002,
       "total_tokens": 0,
+      "token_basis": "zero_model_calls",
       "recovery_rate": 1.0
     }
   ],
-  "total_duration_ms": 302.73
+  "total_duration_ms": 143.02
 }

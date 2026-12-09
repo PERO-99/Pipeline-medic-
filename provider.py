@@ -2,11 +2,12 @@ import json
 import os
 import re
 import urllib.request
+from typing import Any
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_FALLBACK_MODEL = "gemini-flash-lite-latest"
 
-SAFETY_SETTINGS = [
+SAFETY_SETTINGS: list[dict[str, str]] = [
     {"category": c, "threshold": "BLOCK_MEDIUM_AND_ABOVE"}
     for c in (
         "HARM_CATEGORY_HARASSMENT",
@@ -17,18 +18,18 @@ SAFETY_SETTINGS = [
 ]
 
 
-def _validated_model(model_name):
+def _validated_model(model_name: str) -> str:
     if not re.fullmatch(r"[a-zA-Z0-9.-]+", model_name):
         raise ValueError("Invalid Gemini model identifier")
     return model_name
 
 
 class GeminiToolClient:
-    def __init__(self, system_instruction, function_declarations):
+    def __init__(self, system_instruction: str, function_declarations: list[dict[str, Any]]) -> None:
         self.system_instruction = system_instruction
         self.function_declarations = function_declarations
 
-    def generate(self, model, contents, timeout_s=12.0):
+    def generate(self, model: str, contents: list[dict[str, Any]], timeout_s: float = 12.0) -> dict[str, Any]:
         key = os.environ.get("GEMINI_API_KEY")
         if not key:
             raise RuntimeError("Gemini configuration unavailable")
@@ -39,7 +40,7 @@ class GeminiToolClient:
             "tools": [{"functionDeclarations": self.function_declarations}],
             "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},
             "safetySettings": SAFETY_SETTINGS,
-            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 512},
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": 420},
         }
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
         req = urllib.request.Request(
@@ -48,35 +49,4 @@ class GeminiToolClient:
             headers={"x-goog-api-key": key, "Content-Type": "application/json"},
         )
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read(131072))
-
-
-def repair_advisor(evidence):
-    key = os.environ.get("GEMINI_API_KEY")
-    model = _validated_model(os.environ.get("GEMINI_MODEL", DEFAULT_MODEL))
-    if not key:
-        raise RuntimeError("Gemini configuration unavailable")
-    options = ["trim", "dedupe", "combined", "inspect"]
-    instruction = (
-        "Select an initial candidate to normalize whitespace in identifiers or remove exact duplicate rows. "
-        "An independent verifier will check your choice."
-    )
-    payload = {
-        "systemInstruction": {"parts": [{"text": instruction}]},
-        "contents": [{"parts": [{"text": json.dumps(evidence)}]}],
-        "safetySettings": SAFETY_SETTINGS,
-        "generationConfig": {
-            "maxOutputTokens": 256,
-            "responseMimeType": "text/x.enum",
-            "responseSchema": {"type": "STRING", "enum": options},
-        },
-    }
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=12) as response:
-        body = json.loads(response.read(65536))
-    return body["candidates"][0]["content"]["parts"][0]["text"].strip(), body.get("usageMetadata", {})
+            return dict(json.loads(resp.read(131072)))

@@ -1,0 +1,90 @@
+openapi: 3.1.0
+info:
+  title: LedgerGuard API
+  version: 2.1.0
+  summary: Bounded autonomous data-pipeline triage and financial ledger verification powered by Google Gemini.
+  license:
+    name: MIT
+paths:
+  /healthz:
+    get:
+      summary: Liveness check
+      responses:
+        '200':
+          description: Service healthy
+  /api/scenarios:
+    get:
+      summary: List built-in zero-upload scenarios
+      responses:
+        '200':
+          description: Map of scenario IDs and prompt definitions
+  /api/benchmark:
+    get:
+      summary: Retrieve latest measured local benchmark results
+      responses:
+        '200':
+          description: Fixture accuracy and triage mode latency/token metrics
+  /api/triage:
+    post:
+      summary: Run autonomous multi-turn or deterministic pipeline triage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: [demo, live]
+                scenario_id:
+                  type: string
+                  enum: [mixed, duplicate, mismatch, schema_drift]
+                goal:
+                  type: string
+                  minLength: 3
+                  maxLength: 600
+      responses:
+        '200':
+          description: Completed triage verdict, trace, checks, and regression test
+          headers:
+            X-Request-Id:
+              schema: { type: string }
+            X-RateLimit-Remaining:
+              schema: { type: integer }
+        '400': { description: Invalid payload schema or goal length }
+        '403': { description: Cross-origin or cross-site POST rejected }
+        '405': { description: Unsupported HTTP method }
+        '413': { description: Request body exceeds size limit }
+        '415': { description: Content-Type must be application/json }
+        '422': { description: Off-domain prompt could not be mapped to a pipeline or ledger task }
+        '429': { description: Per-client (6/min) or global (30/min) live quota exceeded }
+        '503': { description: GEMINI_API_KEY not configured on server }
+  /api/investigate:
+    post:
+      summary: Upload custom CSV/XLSX datasets for bounded triage (deterministic or live Gemini tool loop)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              properties:
+                planner:
+                  type: string
+                  enum: [local, gemini]
+                goal:
+                  type: string
+                  maxLength: 600
+                source:
+                  type: object
+                  required: [name, data]
+                reference: { type: object }
+                holdout: { type: object }
+                holdref: { type: object }
+      responses:
+        '200': { description: Verified triage result, trace, and regression.py export }
+        '400': { description: Malformed CSV/XLSX, >512 KiB, >2,000 rows, or unsafe XML }
+        '429': { description: Upload concurrency slot or live rate limit reached }
+        '503': { description: Live Gemini planner requested without server key }

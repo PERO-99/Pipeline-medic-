@@ -1,3 +1,4 @@
+import gzip
 import json
 import re
 import threading
@@ -6,6 +7,7 @@ from base64 import b64encode
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
 from unittest.mock import patch
+
 from api.index import handler as vercel_handler
 from server import Handler, ThreadingHTTPServer
 
@@ -36,13 +38,13 @@ class ApiTests(unittest.TestCase):
         return status, resp_headers, resp_body
 
     def test_assets_and_public_routes(self):
-        for path in ("/", "/healthz", "/console.css", "/console.js", "/api/scenarios", "/api/benchmark", "/api/demo/mixed", "/?v=1"):
+        for path in ("/", "/healthz", "/favicon.svg", "/console.css", "/console.js", "/api/scenarios", "/api/benchmark", "/api/demo/mixed", "/?v=1"):
             self.assertEqual(self.request("GET", path)[0], 200)
         self.assertEqual(self.request("GET", "/favicon.ico")[0], 204)
         for blocked in ("/.env", "/lab", "/diagnostics", "/api/cases"):
             self.assertEqual(self.request("GET", blocked)[0], 404)
 
-    def test_security_headers_and_accessibility_markup(self):
+    def test_security_headers_compression_and_accessibility_markup(self):
         self.assertTrue(issubclass(vercel_handler, BaseHTTPRequestHandler))
         status, headers, raw_html = self.request("GET", "/")
         self.assertEqual(status, 200)
@@ -53,20 +55,40 @@ class ApiTests(unittest.TestCase):
         self.assertIn("form-action 'self'", low.get("content-security-policy", ""))
         html = raw_html.decode("utf-8")
         self.assertIn('<html lang="en">', html)
+        self.assertIn('<meta name="description"', html)
+        self.assertIn('href="/favicon.svg"', html)
         self.assertIn('href="#main"', html)
         self.assertIn('<main id="main"', html)
         self.assertIn('aria-live="polite"', html)
+        self.assertIn('aria-pressed="false"', html)
         ids = re.findall(r'id="([^"]+)"', html)
         self.assertEqual(len(ids), len(set(ids)))
 
+        _, _, raw_css = self.request("GET", "/console.css")
+        css = raw_css.decode("utf-8")
+        self.assertIn(".segment:has(input:focus-visible)", css)
+        self.assertIn("prefers-reduced-motion:reduce", css)
+
+        _, gz_hdrs, gz_body = self.request("GET", "/console.js", **{"Accept-Encoding": "gzip"})
+        gz_low = {k.lower(): v for k, v in gz_hdrs.items()}
+        self.assertEqual(gz_low.get("content-encoding"), "gzip")
+        self.assertIn("renderResults", gzip.decompress(gz_body).decode("utf-8"))
+
     def test_method_not_allowed_and_invalid_requests(self):
-        self.assertEqual(self.request("PUT", "/api/triage", {})[0], 405)
-        self.assertEqual(self.request("DELETE", "/api/triage", {})[0], 405)
+        for method in ("PUT", "DELETE", "PATCH"):
+            st, hdrs, _ = self.request(method, "/api/triage", {})
+            self.assertEqual(st, 405)
+            low = {k.lower(): v for k, v in hdrs.items()}
+            self.assertEqual(low.get("x-frame-options"), "DENY")
+            self.assertIn("default-src 'self'", low.get("content-security-policy", ""))
+
         self.assertEqual(self.request("POST", "/api/unknown", {})[0], 404)
         self.assertEqual(self.request("POST", "/api/triage", {}, Origin="https://other.example")[0], 403)
+        self.assertEqual(self.request("POST", "/api/triage", {}, **{"Sec-Fetch-Site": "cross-site"})[0], 403)
         self.assertEqual(self.request("POST", "/api/triage", "x", **{"Content-Type": "text/plain"})[0], 415)
         self.assertEqual(self.request("POST", "/api/triage", "{oops")[0], 400)
         self.assertEqual(self.request("POST", "/api/triage", {"goal": "x", "mode": "demo"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Write a poem about blue sky", "mode": "live"})[0], 422)
         self.assertEqual(self.request("POST", "/api/triage", {"goal": "x" * 5000, "mode": "demo"})[0], 413)
 
     def test_triage_demo_and_upload_investigation(self):
@@ -81,7 +103,25 @@ class ApiTests(unittest.TestCase):
         payload = {"source": {"name": "raw.csv", "data": b64encode(b"id,amount\na,100\n").decode()}}
         status, _, body = self.request("POST", "/api/investigate", payload)
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["status"], "NEEDS EVIDENCE")
+        up = json.loads(body)
+        self.assertEqual(up["status"], "NEEDS EVIDENCE")
+        self.assertEqual(up["source"], "demo")
+        self.assertIn("TriageRegressionTest", up["regression_test"])
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    @patch("server.run_triage")
+    def test_upload_live_uses_agent_and_preserves_fallback_source(self, mock_triage):
+        import server
+
+        server.BUDGET.clear()
+        server.TRIAGE_CACHE._items.clear()
+        mock_triage.return_value = {"status": "NEEDS EVIDENCE", "source": "fallback", "trace": [{"tool": "Planner recovery"}]}
+        payload = {"planner": "gemini", "source": {"name": "raw.csv", "data": b64encode(b"id,amount\na,100\n").decode()}}
+        st, hdrs, body = self.request("POST", "/api/investigate", payload)
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(body)["source"], "fallback")
+        self.assertIn("x-ratelimit-remaining", {k.lower() for k in hdrs})
+        server.BUDGET.clear()
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": ""})
     def test_live_missing_key_returns_503_before_rate_limit(self):
@@ -95,7 +135,7 @@ class ApiTests(unittest.TestCase):
 
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
     @patch("server.run_triage")
-    def test_live_rate_limit_and_cache(self, mock_triage):
+    def test_live_rate_limit_ignores_spoofed_xff_locally(self, mock_triage):
         import server
 
         server.BUDGET.clear()
@@ -107,13 +147,29 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(json.loads(body)["cached"])
         mock_triage.assert_called_once()
         for i in range(5):
-            self.request("POST", "/api/triage", {"goal": f"Unique prompt {i}", "mode": "live"})
-        self.assertEqual(self.request("POST", "/api/triage", {"goal": "Unique prompt overflow", "mode": "live"})[0], 429)
+            self.request(
+                "POST",
+                "/api/triage",
+                {"goal": f"Unique duplicate prompt {i}", "mode": "live"},
+                **{"X-Forwarded-For": f"10.0.0.{i+1}"},
+            )
+        st, hdrs, _ = self.request(
+            "POST",
+            "/api/triage",
+            {"goal": "Unique duplicate overflow", "mode": "live"},
+            **{"X-Forwarded-For": "10.0.0.99"},
+        )
+        self.assertEqual(st, 429)
+        low = {k.lower(): v for k, v in hdrs.items()}
+        self.assertEqual(low.get("retry-after"), "60")
+        self.assertEqual(low.get("x-ratelimit-remaining"), "0")
         server.BUDGET.clear()
         server.TRIAGE_CACHE._items.clear()
 
     @patch.dict("os.environ", {"MEDIC_USERS_JSON": '{"analyst":"unit-only"}'})
     def test_private_workspace_auth(self):
-        self.assertEqual(self.request("GET", "/")[0], 401)
+        st, hdrs, _ = self.request("GET", "/")
+        self.assertEqual(st, 401)
+        self.assertEqual({k.lower(): v for k, v in hdrs.items()}.get("x-frame-options"), "DENY")
         header = "Basic " + b64encode(b"analyst:unit-only").decode()
         self.assertEqual(self.request("GET", "/", Authorization=header)[0], 200)

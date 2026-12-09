@@ -3,3 +3,7 @@ __pycache__/
 .env
 .venv/
 .vercel/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
