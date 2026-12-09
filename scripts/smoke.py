@@ -1,11 +1,20 @@
+"""Live HTTP security, CSP header, and endpoint smoke check runner."""
+
 import json
 import sys
 import urllib.error
 import urllib.request
+from typing import Any
 from urllib.parse import urlsplit
 
 
-def request(url, method="GET", data=None, headers=None):
+def request(
+    url: str,
+    method: str = "GET",
+    data: Any = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], str]:
+    """Issue one HTTP request and return status code, response headers, and body."""
     req_headers = {"Content-Type": "application/json", **(headers or {})}
     body = data.encode() if isinstance(data, str) else (json.dumps(data).encode() if data is not None else None)
     req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
@@ -16,12 +25,14 @@ def request(url, method="GET", data=None, headers=None):
         return err.code, dict(err.headers), err.read().decode("utf-8", "replace")
 
 
-def main():
+def main() -> None:
+    """Execute the 16-check live security and API smoke suite against target BASE_URL."""
     base = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8000").rstrip("/")
     origin = f"{urlsplit(base).scheme}://{urlsplit(base).netloc}"
     failures = 0
 
-    def check(name, ok, detail=""):
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        """Print check status and increment failure counter on assertion failure."""
         nonlocal failures
         print(f"{'PASS' if ok else 'FAIL'}  {name}{f' ({detail})' if detail else ''}")
         if not ok:

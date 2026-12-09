@@ -1,3 +1,5 @@
+"""Reconciliation benchmark, 28-case adversarial suite, and mode evaluation harness."""
+
 import json
 from statistics import mean
 from time import perf_counter
@@ -8,10 +10,14 @@ from operations import investigate
 
 
 class EvalModelClient:
+    """Deterministic scripted Gemini stub for reproducible tool-orchestration benchmarks."""
+
     def __init__(self, fail: bool = False) -> None:
+        """Configure stub failure injection flag."""
         self.fail = fail
 
     def generate(self, model: str, contents: list[dict[str, Any]], timeout_s: float = 12.0) -> dict[str, Any]:
+        """Return scripted tool calls matching prompt triage intents or raise TimeoutError."""
         if self.fail:
             raise TimeoutError("Simulated upstream outage")
         goal_text = str(contents[0]["parts"][0]["text"]).lower()
@@ -47,6 +53,7 @@ class EvalModelClient:
 
 
 def run_mode_eval(mode_label: str, client: EvalModelClient | None = None) -> dict[str, Any]:
+    """Measure task completion, accuracy, and off-domain rejection across execution modes."""
     expected = {"mixed": "VERIFIED", "duplicate": "VERIFIED", "mismatch": "REJECTED", "schema_drift": "NEEDS EVIDENCE"}
     outcomes = []
     for sid in SCENARIOS:
@@ -87,6 +94,7 @@ def run_mode_eval(mode_label: str, client: EvalModelClient | None = None) -> dic
 
 
 def run_adversarial_suite() -> dict[str, Any]:
+    """Evaluate false acceptance, false rejection, and holdout accuracy across 28 edge cases."""
     h_usd = [{"transaction_id": "H1", "amount": "50", "currency": "USD", "transaction_date": "2026-02-01"}]
     h_inr = [{"transaction_id": "H1", "amount": "50", "currency": "INR", "transaction_date": "2026-02-01"}]
     cases: list[tuple[str, str, dict[str, Any]]] = [
@@ -239,6 +247,7 @@ def run_adversarial_suite() -> dict[str, Any]:
 
 
 def benchmark() -> dict[str, Any]:
+    """Execute 400 fixture repairs, 28 adversarial tests, and mode benchmarks."""
     results = []
     started = perf_counter()
     for seed in range(1, 101):

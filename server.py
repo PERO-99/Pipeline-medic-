@@ -264,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
         cache_key = f"upload|{active_model}|{locale or ''}|{digest}|{goal_text.lower()}"
 
         def run_upload() -> dict[str, Any]:
+            """Execute bounded triage on decoded upload datasets."""
             result = run_triage(goal_text, mode=mode, datasets=datasets, locale=locale)
             result["dataset_name"] = data["source"].get("name", "upload.csv")
             return result

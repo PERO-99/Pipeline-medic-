@@ -6,6 +6,7 @@ import unittest
 from base64 import b64encode
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler
+from typing import Any
 from unittest.mock import patch
 
 from api.index import handler as vercel_handler
@@ -13,13 +14,19 @@ from server import Handler, ThreadingHTTPServer
 
 
 class QuietHandler(Handler):
-    def log_message(self, *args):
-        pass
+    """Test handler subclass silencing HTTP request console logs."""
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Suppress stdout request logging during unit tests."""
 
 
 class ApiTests(unittest.TestCase):
+    """Integration tests covering routing, auth, security headers, and API endpoints."""
+
+    host: ThreadingHTTPServer
+
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
         cls.host = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
         threading.Thread(target=cls.host.serve_forever, daemon=True).start()
 

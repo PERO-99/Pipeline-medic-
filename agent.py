@@ -291,6 +291,7 @@ def build_scenario_datasets(
     """Generate seeded primary and separate-holdout fixtures for a built-in demo scenario."""
     if scenario_id in ("mixed", "duplicate", "mismatch"):
         def make(seed: int) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+            """Build synthetic ledger and corrupted source batches."""
             rng = random.Random(seed)
             clean = [
                 {
@@ -810,6 +811,31 @@ def _init_triage_state(
     return AgentState(src, ref, hold, holdref, scenario_id=parsed["scenario_id"], locale=locale)
 
 
+def _dispatch_model_calls(
+    state: AgentState,
+    resp: dict[str, Any],
+    calls: list[dict[str, Any]],
+    contents: list[dict[str, Any]],
+    trace: list[dict[str, Any]],
+    now: Callable[[], float],
+) -> None:
+    """Append model tool-call message and execute allowlisted tool responses."""
+    model_content = resp.get("candidates", [{}])[0].get("content") or {
+        "role": "model",
+        "parts": [{"functionCall": c} for c in calls],
+    }
+    contents.append(model_content)
+    response_parts: list[dict[str, Any]] = []
+    for call in calls:
+        if state.report is not None and call.get("name") == "submit_report":
+            break
+        result, step = execute_tool(call.get("name", ""), call.get("args", {}), state, now=now)
+        trace.append(step)
+        response_parts.append({"functionResponse": {"name": call.get("name", ""), "response": result}})
+    if response_parts:
+        contents.append({"role": "user", "parts": response_parts})
+
+
 def _execute_gemini_turns(
     state: AgentState,
     parsed: dict[str, Any],
@@ -873,20 +899,7 @@ def _execute_gemini_turns(
             model_failed = True
             break
 
-        model_content = resp.get("candidates", [{}])[0].get("content") or {
-            "role": "model",
-            "parts": [{"functionCall": c} for c in calls],
-        }
-        contents.append(model_content)
-        response_parts: list[dict[str, Any]] = []
-        for call in calls:
-            if state.report is not None and call.get("name") == "submit_report":
-                break
-            result, step = execute_tool(call.get("name", ""), call.get("args", {}), state, now=now)
-            trace.append(step)
-            response_parts.append({"functionResponse": {"name": call.get("name", ""), "response": result}})
-        if response_parts:
-            contents.append({"role": "user", "parts": response_parts})
+        _dispatch_model_calls(state, resp, calls, contents, trace, now)
     return model_failed, active_model
 
 

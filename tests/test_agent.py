@@ -247,7 +247,9 @@ class AutonomousAgentTests(unittest.TestCase):
     def test_cache_safety_ttl(self):
         cache = TtlCache(max_entries=2, ttl_s=60)
         cache.set("k1", {"source": "gemini", "val": 1})
-        self.assertEqual(cache.get("k1")["val"], 1)
+        cached = cache.get("k1")
+        assert cached is not None
+        self.assertEqual(cached["val"], 1)
         cache.set("k2", {"source": "gemini", "val": 2})
         cache.set("k3", {"source": "gemini", "val": 3})
         self.assertIsNone(cache.get("k1"))
