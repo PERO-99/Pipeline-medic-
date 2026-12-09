@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LedgerGuard · Autonomous pipeline triage agent</title>
+  <link rel="stylesheet" href="/console.css">
+  <script defer src="/console.js"></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+    <div class="mesh"></div>
+    <span class="particle p1"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 2L22 12L12 22L2 12Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></span>
+    <span class="particle p2"><svg viewBox="0 0 24 24" width="14" height="14"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+    <span class="particle p3"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 12C8 6 16 18 20 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+    <span class="particle p4"><svg viewBox="0 0 24 24" width="15" height="15"><path d="M12 2L22 12L12 22L2 12Z" fill="currentColor"/></svg></span>
+    <span class="particle p5"><svg viewBox="0 0 24 24" width="17" height="17"><path d="M6 12L10 16L18 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="particle p6"><svg viewBox="0 0 24 24" width="13" height="13"><rect x="5" y="5" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></span>
+  </div>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <aside aria-label="Sidebar">
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">∿</span>
+        <div>
+          <strong>LedgerGuard</strong>
+          <small>Autonomous pipeline agent</small>
+        </div>
+      </div>
+      <nav class="nav" aria-label="Workspace views">
+        <button type="button" class="navbtn active" data-view="triage" aria-current="page">
+          <span class="navico" aria-hidden="true">⌁</span>
+          <span>Triage agent</span>
+        </button>
+        <button type="button" class="navbtn" data-view="methodology">
+          <span class="navico" aria-hidden="true">◎</span>
+          <span>Methodology</span>
+        </button>
+      </nav>
+      <div class="sidefoot">
+        <button type="button" id="themeBtn" class="themebtn" aria-label="Toggle color theme">
+          <span aria-hidden="true">◐</span>
+          <span id="themeLabel">Light theme</span>
+        </button>
+        <p class="boundary">AI plans &amp; explains.<br>Deterministic code verifies.</p>
+      </div>
+    </aside>
+    <main id="main" class="main">
+      <div id="viewTriage" class="view">
+        <header class="pagehead">
+          <span class="kicker"><i aria-hidden="true"></i> AUTONOMOUS SYSTEMS · ZERO-UPLOAD DEMO READY</span>
+          <h1 id="triageHeading" tabindex="-1">Triage agent</h1>
+          <p>Describe a broken sales or settlement import in plain words, or pick a scenario. The agent plans bounded repairs, executes on an isolated copy, and verifies totals against an independent ledger.</p>
+        </header>
+        <div class="workspace">
+          <form id="agentForm" class="card formcard" novalidate>
+            <fieldset class="segmented">
+              <legend class="sr">Choose execution mode</legend>
+              <label class="segment">
+                <input type="radio" name="mode" value="demo" checked>
+                <span>Demo mode</span>
+              </label>
+              <label class="segment">
+                <input type="radio" name="mode" value="live">
+                <span>AI agent</span>
+              </label>
+            </fieldset>
+            <div id="demoPane">
+              <fieldset class="profiles">
+                <legend class="fieldlabel">Pick a built-in scenario</legend>
+                <label class="profile">
+                  <input type="radio" name="scenario" value="mixed" checked>
+                  <strong>Settlement drift</strong>
+                  <span>Trailing spaces on IDs plus 4 duplicate rows — repairs and passes 6/6 + holdout.</span>
+                </label>
+                <label class="profile">
+                  <input type="radio" name="scenario" value="duplicate">
+                  <strong>Duplicate orders</strong>
+                  <span>Retry webhooks duplicated 4 orders — deduplicates safely without losing valid rows.</span>
+                </label>
+                <label class="profile">
+                  <input type="radio" name="scenario" value="mismatch">
+                  <strong>Amount mismatch</strong>
+                  <span>Order amount disagrees with the bank ledger — rejects unsafe repair honestly.</span>
+                </label>
+                <label class="profile">
+                  <input type="radio" name="scenario" value="schema_drift">
+                  <strong>Mixed dates &amp; no ledger</strong>
+                  <span>International feed without a reference ledger — flags risks and missing evidence.</span>
+                </label>
+              </fieldset>
+            </div>
+            <div id="livePane" hidden>
+              <div class="field">
+                <label class="fieldlabel" for="goalInput">Describe your pipeline issue in plain words</label>
+                <p id="goalHint" class="hint">Mention duplicate rows, whitespace in IDs, amount mismatches, or mixed date formats. Gemini orchestrates tools and deterministic checks verify every claim.</p>
+                <textarea id="goalInput" rows="6" maxlength="600" aria-describedby="goalHint goalCount" placeholder="Example: Our daily settlement CSV has trailing spaces around order IDs and 4 duplicate rows. Diagnose, repair safely, and verify totals against our ledger."></textarea>
+                <div class="fieldfoot">
+                  <button type="button" id="useExample" class="btnlink">Use an example</button>
+                  <span id="goalCount" class="muted">0/600</span>
+                </div>
+              </div>
+            </div>
+            <details id="uploadBox" class="optionalbox">
+              <summary>Attach your own CSV / XLSX (optional)</summary>
+              <div class="uploadinner">
+                <div id="filefields"></div>
+                <div class="uploadtools">
+                  <button type="button" id="clearFiles" class="btnghost">Clear attached files</button>
+                  <span class="muted">UTF-8 CSV or XLSX · max 512 KiB</span>
+                </div>
+              </div>
+            </details>
+            <div class="formactions">
+              <button type="submit" id="runBtn" class="btnprimary">Run autonomous agent →</button>
+              <p id="modeNote" class="formnote">Demo fixtures run through the exact same verification tools with zero API calls.</p>
+            </div>
+          </form>
+          <section id="resultsPane" class="results" aria-live="polite"></section>
+        </div>
+      </div>
+      <div id="viewMethodology" class="view" hidden>
+        <header class="pagehead">
+          <span class="kicker"><i aria-hidden="true"></i> VERIFICATION &amp; SAFETY ARCHITECTURE</span>
+          <h1 id="methodHeading" tabindex="-1">Methodology</h1>
+          <p>Every number, edit, and release verdict comes from deterministic Python verification tools, never from ungrounded model text.</p>
+        </header>
+        <div id="methodContent" class="methodgrid"></div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

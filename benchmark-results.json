@@ -1,0 +1,48 @@
+{
+  "fixture_cases": 400,
+  "correctly_verified_repairs": 100,
+  "eligible_repairs": 100,
+  "false_accepts": 0,
+  "negative_controls": 300,
+  "false_rejects": 0,
+  "mean_analysis_ms": 0.497,
+  "original_cases": 400,
+  "original_expected_outcomes": 400,
+  "original_duration_ms": 225.53,
+  "triage_modes": [
+    {
+      "mode": "baseline_deterministic",
+      "tasks": 4,
+      "task_completion_rate": 1.0,
+      "verified_accuracy": 1.0,
+      "false_success_rate": 0.0,
+      "mean_tool_calls": 4.5,
+      "mean_latency_ms": 2.915,
+      "total_tokens": 0,
+      "recovery_rate": null
+    },
+    {
+      "mode": "ai_assisted_scripted",
+      "tasks": 4,
+      "task_completion_rate": 1.0,
+      "verified_accuracy": 1.0,
+      "false_success_rate": 0.0,
+      "mean_tool_calls": 4,
+      "mean_latency_ms": 1.468,
+      "total_tokens": 896,
+      "recovery_rate": null
+    },
+    {
+      "mode": "failure_fallback",
+      "tasks": 4,
+      "task_completion_rate": 1.0,
+      "verified_accuracy": 1.0,
+      "false_success_rate": 0.0,
+      "mean_tool_calls": 6.5,
+      "mean_latency_ms": 1.887,
+      "total_tokens": 0,
+      "recovery_rate": 1.0
+    }
+  ],
+  "total_duration_ms": 458.8
+}
