@@ -4,8 +4,8 @@
 
 [![Verify LedgerGuard](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml/badge.svg)](https://github.com/PERO-99/Pipeline-medic-/actions/workflows/check.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-33%20Py%20%2B%204%20JS-brightgreen)
-![Coverage](https://img.shields.io/badge/branch%20coverage-88%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-34%20Py%20%2B%205%20JS-brightgreen)
+![Coverage](https://img.shields.io/badge/branch%20coverage-87%25-brightgreen)
 ![Smoke](https://img.shields.io/badge/smoke%20checks-16%2F16-brightgreen)
 ![Gemini](https://img.shields.io/badge/Google-Gemini%20Tool%20Calling-4285F4)
 [![Vercel Live](https://img.shields.io/badge/Vercel-Live%20Demo-000000?logo=vercel)](https://pipeline-medic-five.vercel.app/)
@@ -30,7 +30,21 @@
 | **AI vs. Code Boundary** | Gemini selects allowlisted tools (`inspect_and_profile`, `simulate_repair`, `verify_holdout`, `submit_report`), adapts on errors, and summarizes evidence. Deterministic Python code (`agent.py`, `operations.py`) executes edits on copies, runs decimal ledger math, and assigns the release verdict. |
 | **Reliability** | Bounded 6-turn loop, 12s per-call timeout, 40s request budget, automatic fallback model (`gemini-flash-lite-latest`), safety filters (`BLOCK_MEDIUM_AND_ABOVE`), deterministic recovery planner, and TTL caching for verified AI runs. |
 | **Security** | Server-side `GEMINI_API_KEY`, `<untrusted_request>` delimiter isolation, unsupported-claim guard in `submit_report`, strict CSP & `DENY`/`nosniff`/`COOP` headers across success and `401`/`405`/`422`/`429` error responses, `Sec-Fetch-Site` + `Origin` checks, proxy-gated rate limiting (`Retry-After`, `X-RateLimit-Remaining`), and CSV formula escaping. |
-| **Evidence** | **33/33** Python unit/HTTP/agent tests (**88%** branch coverage) · **4/4** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **20/20** adversarial currency/unit/date/holdout traps (`0.0` false acceptance) · **400/400** reconciliation fixtures · `ruff` & `pip-audit` clean. |
+| **Evidence** | **34/34** Python unit/HTTP/agent tests (**87%** branch coverage) · **5/5** Node frontend tests · **16/16** smoke checks verified on live Vercel deployment · **28/28** adversarial currency/unit/date/holdout traps (`0.0` false acceptance) · **400/400** reconciliation fixtures · `ruff` clean. |
+
+---
+
+## Product Screenshots
+
+| Zero-Setup Landing & Scenario Picker | Verified Reconciliation (Demo Mode) |
+|---|---|
+| ![Zero-Setup Landing](docs/screenshots/01-first-screen-demo.jpg) | ![Verified Reconciliation Demo](docs/screenshots/02-verified-reconciliation-demo.jpg) |
+| *One-click **Settlement drift** demo, **AI agent** mode toggle, and optional CSV/XLSX attachment without mandatory setup.* | *Shows `4 duplicate rows removed, 1 ID corrected`, `13/13` applicable checks passed (`1` not applicable), cumulative ledger chart, and holdout verification.* |
+
+| Live Google Gemini Agent Mode | Methodology & Safety Invariants |
+|---|---|
+| ![Live Gemini Agent Mode](docs/screenshots/03-ai-agent-gemini-mode.jpg) | ![Methodology and Safety](docs/screenshots/04-methodology-safety.jpg) |
+| *Natural-language triage planned by Gemini tool calling (`PLANNED BY GEMINI AGENT`) with bounded 6-turn execution and deterministic verification.* | *Bounded autonomous loop, unsupported-claim guard, upload hardening, transport security headers, and reproducible benchmark.* |
 
 ---
 
@@ -61,7 +75,7 @@ flowchart LR
 
 | Scenario | Simulated Incident | Expected Outcome |
 |---|---|---|
-| **Settlement drift** | Trailing spaces on order IDs + 4 duplicate rows | `VERIFIED` — `Trim identifier -> Remove exact duplicates`, passes 6/6 primary + holdout checks |
+| **Settlement drift** | Trailing spaces on order IDs + 4 duplicate rows | `VERIFIED` — `Trim identifier -> Remove exact duplicates`, passes 13/13 applicable checks + separate holdout |
 | **Duplicate orders** | 4 exact duplicate rows from webhook retries | `VERIFIED` — `Remove exact duplicates`, preserves every unique order and total |
 | **Amount mismatch** | Order amount disagrees with bank settlement ledger | `REJECTED` — honestly blocks export and preserves original input |
 | **Mixed dates & currency** | Currency symbols (`$`), mixed dates (`02/12/2026` vs `2026-12-*`), duplicates, and missing ledger | `NEEDS EVIDENCE` — safely cleans whitespace, amounts, dates, and duplicates while requesting a reference ledger |
