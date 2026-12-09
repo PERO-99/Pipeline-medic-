@@ -87,6 +87,13 @@ class AutonomousAgentTests(unittest.TestCase):
         )
         self.assertIn("error", res)
         self.assertFalse(step["ok"])
+        res2, step2 = execute_tool(
+            "submit_report",
+            {"headline": "Summary", "summary": "Simulation passed all primary checks.", "next_actions": ["Check ledger"]},
+            state,
+        )
+        self.assertIn("error", res2)
+        self.assertFalse(step2["ok"])
 
     def test_live_replanning_and_turn_limit(self):
         def scripted(model, contents, idx):
